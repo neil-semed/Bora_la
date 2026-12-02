@@ -862,6 +862,7 @@ async function handleLogin(e) {
     // Login e carregamento do perfil confirmados: agora sim navega pra página
     // separada do sistema. É uma troca de página de verdade (nova URL), não
     // só uma div escondida/mostrada.
+    try { localStorage.setItem('bora_perfil_entrada', currentUser.role || ''); } catch (err) { /* sem armazenamento */ }
     window.location.href = 'app.html';
   } catch (err) {
     console.error('Erro no login:', err);
@@ -886,7 +887,10 @@ function detectRole(email) {
 }
 
 async function enterApp() {
-  await Promise.all([loadAccessProfiles(), loadRoleScreenPermissions()]);
+  try { localStorage.setItem('bora_perfil_entrada', currentUser?.role || ''); } catch (err) { /* sem armazenamento */ }
+  if (currentUser?.role !== 'motorista') { document.body.classList.add('app-carregando'); setTimeout(() => document.body.classList.remove('app-carregando'), 20000); }
+  // Tudo o que não depende de outra busca vem ao mesmo tempo (entrada mais rápida).
+  await Promise.all([loadAccessProfiles(), loadRoleScreenPermissions(), loadSchools(), loadVehicles(), loadDrivers(), loadProfiles(), loadCooperativas(), loadAppSettings(), loadValidationConfig(), carregarAjuda().catch(() => {}), loadAgenda(), loadKmLogs()]);
   const perfilAdministrativo = currentUser?.accessProfileId ? accessProfiles.find((p) => p.id === currentUser.accessProfileId) : null;
   document.getElementById('userRole').textContent = perfilAdministrativo?.name || ROLE_LABELS[currentUser.role] || currentUser.role;
   const nomeUsuario = currentUser?.user_metadata?.full_name || currentUser?.full_name || (currentUser?.email ? currentUser.email.split('@')[0] : 'Usuário');
@@ -906,10 +910,6 @@ async function enterApp() {
   applyRoleUI(currentUser.role);
   document.getElementById('faixaTreino')?.classList.toggle('hidden', !emModoTreino());
 
-  // P2: setores/públicos já no login (trava de setor e encaminhamento valem em qualquer tela).
-  await Promise.all([loadSchools(), loadVehicles(), loadDrivers(), loadProfiles(), loadCooperativas(), loadAppSettings(), loadValidationConfig(), carregarAjuda().catch(() => {})]);
-  await loadAgenda();
-  await loadKmLogs();
   await loadNotifications();
   subscribeNotificationsRealtime();
   if (sb) window.setInterval(loadNotifications, 60000);
@@ -921,6 +921,110 @@ async function enterApp() {
   }, 60000);
 
   showScreen(defaultScreenForCurrentUser());
+  iniciarVerificacaoAtualizacoes();
+  requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('app-carregando')));
+}
+
+// ===== Atualizações de outras pessoas (sem mexer no Supabase) =====
+// A cada 60 s, só para a tela aberta: busca as viagens de novo e compara. A tela não muda
+// sozinha; aparece a faixa "Há atualizações" e a pessoa decide quando atualizar.
+const TELAS_COM_ATUALIZACAO = ['dashboard', 'agenda', 'pendencias', 'validacoes', 'solicitacoescoop', 'atfpcdcoop'];
+let agendaPendente = null;
+let atualizacoesInfo = null;
+let verificandoAtualizacoes = false;
+function telaAtivaNome() { return document.querySelector('section.active-screen')?.id?.replace('screen-', '') || ''; }
+function digitandoAgora() {
+  const el = document.activeElement;
+  return !!el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) && el.type !== 'checkbox' && el.type !== 'radio';
+}
+function assinaturaViagem(a) { return JSON.stringify(Object.keys(a).sort().map((k) => [k, a[k]])); }
+// Retrato das viagens como vieram da base (antes de qualquer tela mexer nos objetos).
+let assinaturasAgenda = new Map();
+let assinaturasPendentes = null;
+function registrarAssinaturasAgenda(lista) { assinaturasAgenda = new Map((lista || []).map((a) => [a.id, assinaturaViagem(a)])); }
+function iniciarVerificacaoAtualizacoes() {
+  if (!sb || currentUser?.role === 'motorista') return;
+  window.setInterval(verificarAtualizacoes, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verificarAtualizacoes(); });
+}
+async function verificarAtualizacoes() {
+  if (verificandoAtualizacoes || document.visibilityState !== 'visible') return;
+  const tela = telaAtivaNome();
+  if (!TELAS_COM_ATUALIZACAO.includes(tela) || digitandoAgora()) return;
+  // Pendências da cooperativa já se atualiza sozinha (rotina própria).
+  if (tela === 'pendenciascoop') return;
+  verificandoAtualizacoes = true;
+  const atual = agenda;
+  try {
+    const nova = await buscarAgenda();
+    const assinaturasNovas = new Map(nova.map((a) => [a.id, assinaturaViagem(a)]));
+    if (agenda !== atual) return; // a agenda foi recarregada no meio do caminho: confere na próxima rodada
+    const idsAntes = new Set(getVisibleAgenda().map((a) => a.id));
+    let visiveisDepois; try { agenda = nova; visiveisDepois = getVisibleAgenda(); } finally { agenda = atual; }
+    const mudadas = visiveisDepois.filter((a) => !idsAntes.has(a.id) || assinaturasAgenda.get(a.id) !== assinaturasNovas.get(a.id));
+    const removidas = [...idsAntes].filter((id) => !visiveisDepois.some((a) => a.id === id)).length;
+    if (!mudadas.length && !removidas) { if (!agendaPendente) esconderFaixaAtualizacoes(); return; }
+    agendaPendente = nova; assinaturasPendentes = assinaturasNovas;
+    atualizacoesInfo = { qtd: mudadas.length + removidas, novas: mudadas.filter((a) => !idsAntes.has(a.id)).length, mudadas };
+    mostrarFaixaAtualizacoes();
+  } catch (err) {
+    console.warn('Não foi possível verificar atualizações:', err);
+  } finally {
+    verificandoAtualizacoes = false;
+  }
+}
+// Viagens que, com os filtros atuais da Agenda, não aparecem na lista (datas mostradas na faixa).
+function datasForaDoFiltro(lista) {
+  if (telaAtivaNome() !== 'agenda' || !agendaPendente || !lista.length) return [];
+  const atual = agenda;
+  try {
+    agenda = agendaPendente;
+    const ids = new Set(filterAgenda().map((a) => a.id));
+    return [...new Set(lista.filter((a) => !ids.has(a.id)).map((a) => a.trip_date).filter(Boolean))].sort();
+  } catch (err) { return []; } finally { agenda = atual; }
+}
+function mostrarFaixaAtualizacoes() {
+  const faixa = document.getElementById('faixaAtualizacoes'); const texto = document.getElementById('faixaAtualizacoesTexto');
+  if (!faixa || !texto || !atualizacoesInfo) return;
+  const n = atualizacoesInfo.qtd;
+  let msg = `<b>Há atualizações</b> · ${n} ${n === 1 ? 'viagem nova ou alterada' : 'viagens novas ou alteradas'} desde que você abriu esta tela.`;
+  const fora = datasForaDoFiltro(atualizacoesInfo.mudadas);
+  if (fora.length) {
+    const qtdFora = atualizacoesInfo.mudadas.filter((a) => fora.includes(a.trip_date)).length;
+    msg += ` ${qtdFora} fora do filtro atual (${fora.map((d) => new Date(d + 'T00:00').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })).join(', ')}).`;
+  }
+  texto.innerHTML = msg;
+  faixa.classList.remove('hidden');
+}
+function esconderFaixaAtualizacoes() { document.getElementById('faixaAtualizacoes')?.classList.add('hidden'); }
+function renderTelaAtual() {
+  const tela = telaAtivaNome();
+  if (tela === 'dashboard') renderDashboard();
+  else if (tela === 'agenda') renderAgenda();
+  else if (tela === 'pendencias') renderPendencias();
+  else if (tela === 'validacoes') { if (currentUser?.role === 'escola') renderValidacoesEscola(); else renderValidacoesPedagogia(); }
+  else if (tela === 'solicitacoescoop') renderSolicitacoesCoop();
+  else if (tela === 'atfpcdcoop') renderAtfPcdCoop();
+}
+function aplicarAtualizacoesPendentes() {
+  if (!agendaPendente) { esconderFaixaAtualizacoes(); return; }
+  const info = atualizacoesInfo;
+  const rolagens = [...document.querySelectorAll('.lista-travada, .agenda-table-wrap, .overflow-x-auto')].map((el) => [el, el.scrollTop, el.scrollLeft]);
+  const janela = window.scrollY;
+  agenda = agendaPendente; assinaturasAgenda = assinaturasPendentes || new Map(); agendaPendente = null; atualizacoesInfo = null;
+  esconderFaixaAtualizacoes();
+  renderTelaAtual();
+  rolagens.forEach(([el, t, l]) => { if (el.isConnected) { el.scrollTop = t; el.scrollLeft = l; } });
+  window.scrollTo(0, janela);
+  const novas = info?.novas || 0;
+  avisoAtualizado(novas ? `Atualizado agora · ${novas} ${novas === 1 ? 'viagem nova' : 'viagens novas'}` : 'Atualizado agora');
+}
+let avisoAtualizadoTimer = null;
+function avisoAtualizado(texto) {
+  const el = document.getElementById('avisoAtualizado'); if (!el) return;
+  el.textContent = texto; el.classList.remove('hidden', 'saindo');
+  clearTimeout(avisoAtualizadoTimer);
+  avisoAtualizadoTimer = setTimeout(() => { el.classList.add('saindo'); avisoAtualizadoTimer = setTimeout(() => el.classList.add('hidden'), 450); }, 4000);
 }
 
 function permissionForScreen(screen) {
@@ -2641,11 +2745,21 @@ async function selecionarTodos(montarConsulta, tamanho = 1000) {
   return { data: todos, error: null };
 }
 
+async function buscarAgenda() {
+  const { data, error } = await selecionarTodos(() => sb.from('excursions').select('*').order('trip_date', { ascending: true }).order('id', { ascending: true }));
+  if (error) throw error;
+  const lista = data || [];
+  await loadExcursionDriversInto(lista);
+  return lista;
+}
 async function loadAgenda() {
   if (sb) {
     const { data } = await selecionarTodos(() => sb.from('excursions').select('*').order('trip_date', { ascending: true }).order('id', { ascending: true }));
     agenda = data || [];
     await loadExcursionDriversInto(agenda);
+    registrarAssinaturasAgenda(agenda);
+    // Recarga normal (ação da própria pessoa ou botão Atualizar): descarta o que estava pendente.
+    if (typeof agendaPendente !== 'undefined' && agendaPendente) { agendaPendente = null; atualizacoesInfo = null; esconderFaixaAtualizacoes(); }
   }
 }
 
