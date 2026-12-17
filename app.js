@@ -1590,6 +1590,8 @@ function emailDaMinhaUnidade(r) { return (r.destinatarios || []).some((d) => d.i
 
 async function openEmailsScreen() {
   if (!canViewScreen('emails')) return;
+  if (!emailAtalhoAtual && !document.getElementById('emailDe')?.value && !document.getElementById('emailAte')?.value) emailAtalhoData('mes', false);
+  iniciarDivisoresEmail();
   if (emailsSomenteLeitura()) emailPasta = 'recebidos';
   else if (emailPasta === 'recebidos') emailPasta = 'enviados';
   document.getElementById('btnNovoEmail')?.classList.toggle('hidden', !podeEnviarEmails());
@@ -1603,8 +1605,6 @@ async function carregarEmailsEnviados() {
     if (error) { const box = document.getElementById('emailLista'); if (box) box.innerHTML = `<p class="p-5 text-center text-sm text-red-600">Erro ao carregar. ${escapeHtml(error.message)}</p>`; return; }
     emailsEnviadosCache = data || [];
   }
-  const selAno = document.getElementById('emenvAno');
-  if (selAno) { const v = selAno.value; const anos = [...new Set(emailsEnviadosCache.map((r) => avisoAnoMes(r.created_at)[0]).filter(Boolean))].sort().reverse(); selAno.innerHTML = '<option value="">Todos</option>' + anos.map((a) => `<option>${a}</option>`).join(''); if (anos.includes(v)) selAno.value = v; }
   renderCaixaEmails();
 }
 async function carregarRascunhosEmail() {
@@ -1630,14 +1630,64 @@ function escolherPastaEmail(p) { emailPasta = p; emailSelId = ''; renderCaixaEma
 function escolherFiltroTipoEmail(t) { emailFiltroTipo = t; emailSelId = ''; renderCaixaEmails(); }
 function emailLinhasFiltradas() {
   const q = (document.getElementById('emailBusca')?.value || '').trim().toLocaleLowerCase('pt-BR');
-  const mes = document.getElementById('emenvMes')?.value || '', ano = document.getElementById('emenvAno')?.value || '';
+  const de = document.getElementById('emailDe')?.value || '', ate = document.getElementById('emailAte')?.value || '';
   const rascunho = ['rascunhos', 'modelos'].includes(emailPasta);
   return emailLinhasDaPasta(emailPasta).filter((r) => {
-    const [ra, rm] = avisoAnoMes(rascunho ? r.updated_at : r.created_at);
+    const iso = rascunho ? r.updated_at : r.created_at;
+    const dia = iso ? fmtDate(new Date(iso)) : '';
     const ds = r.destinatarios || [];
     const texto = `${r.assunto || ''} ${r.nome || ''} ${emailsSomenteLeitura() ? '' : ds.map((d) => `${d.nome || ''} ${d.email || ''}`).join(' ')}`.toLocaleLowerCase('pt-BR');
-    return (!ano || ra === ano) && (!mes || rm === mes) && (!q || texto.includes(q))
+    return (!de || dia >= de) && (!ate || dia <= ate) && (!q || texto.includes(q))
       && (emailsSomenteLeitura() || !emailFiltroTipo || ds.some((d) => emailTipoGrupo(d) === emailFiltroTipo));
+  });
+}
+// ---- Filtro de data (De / Até + atalhos) ----
+let emailAtalhoAtual = '';
+function emailAtalhoData(atalho, render = true) {
+  const hoje = new Date();
+  const menos = (n) => { const d = new Date(hoje); d.setDate(d.getDate() - n); return fmtDate(d); };
+  const [de, ate] = atalho === 'hoje' ? [fmtDate(hoje), fmtDate(hoje)]
+    : atalho === '7' ? [menos(6), fmtDate(hoje)]
+    : atalho === '30' ? [menos(29), fmtDate(hoje)]
+    : atalho === 'mes' ? [fmtDate(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), fmtDate(hoje)]
+    : ['', ''];
+  const elDe = document.getElementById('emailDe'), elAte = document.getElementById('emailAte');
+  if (elDe) elDe.value = de; if (elAte) elAte.value = ate;
+  emailAtalhoAtual = atalho; marcarAtalhoEmail();
+  emailSelId = '';
+  if (render) renderCaixaEmails();
+}
+function emailPeriodoManual() { emailAtalhoAtual = 'manual'; marcarAtalhoEmail(); emailSelId = ''; renderCaixaEmails(); }
+function marcarAtalhoEmail() { document.querySelectorAll('[data-email-atalho]').forEach((b) => b.classList.toggle('on', b.dataset.emailAtalho === emailAtalhoAtual)); }
+
+// ---- Colunas ajustáveis (arrastar a barra; duplo clique volta ao padrão). Largura salva neste navegador. ----
+const MAIL_COL_PADRAO = { 1: 220, 2: 380 };
+const MAIL_COL_MIN = { 1: 160, 2: 260 };
+const MAIL_LEITURA_MIN = 320;
+function aplicarLarguraEmail(col, px) {
+  const caixa = document.querySelector('#screen-emails .mail-caixa'); if (!caixa) return;
+  caixa.style.setProperty(`--mail-c${col}`, `${Math.round(px)}px`);
+}
+function iniciarDivisoresEmail() {
+  const caixa = document.querySelector('#screen-emails .mail-caixa'); if (!caixa) return;
+  try { const salvo = JSON.parse(localStorage.getItem('bora_email_colunas') || '{}'); [1, 2].forEach((c) => { if (salvo[c]) aplicarLarguraEmail(c, salvo[c]); }); } catch (_) { /* sem armazenamento: usa o padrão */ }
+  if (caixa.dataset.divisores) return;
+  caixa.dataset.divisores = '1';
+  const salvar = () => { try { const cs = getComputedStyle(caixa); localStorage.setItem('bora_email_colunas', JSON.stringify({ 1: parseInt(cs.getPropertyValue('--mail-c1'), 10) || MAIL_COL_PADRAO[1], 2: parseInt(cs.getPropertyValue('--mail-c2'), 10) || MAIL_COL_PADRAO[2] })); } catch (_) { /* ignora */ } };
+  caixa.querySelectorAll('.mail-divisor').forEach((div) => {
+    const col = Number(div.dataset.mailCol);
+    const alvo = () => caixa.querySelector(col === 1 ? '.mail-pastas' : '.mail-lista');
+    div.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      div.setPointerCapture(e.pointerId); div.classList.add('ativo');
+      const x0 = e.clientX, w0 = alvo().getBoundingClientRect().width;
+      const outra = caixa.querySelector(col === 1 ? '.mail-lista' : '.mail-pastas').getBoundingClientRect().width;
+      const max = caixa.getBoundingClientRect().width - outra - MAIL_LEITURA_MIN - 20;
+      const mover = (ev) => aplicarLarguraEmail(col, Math.max(MAIL_COL_MIN[col], Math.min(w0 + ev.clientX - x0, max)));
+      const soltar = () => { div.classList.remove('ativo'); div.removeEventListener('pointermove', mover); div.removeEventListener('pointerup', soltar); div.removeEventListener('pointercancel', soltar); salvar(); };
+      div.addEventListener('pointermove', mover); div.addEventListener('pointerup', soltar); div.addEventListener('pointercancel', soltar);
+    });
+    div.addEventListener('dblclick', () => { aplicarLarguraEmail(col, MAIL_COL_PADRAO[col]); salvar(); });
   });
 }
 function emailParaResumo(r) {

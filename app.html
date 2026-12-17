@@ -476,7 +476,13 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     .ag-dt{ display:block; margin-top:3px; font-size:.7rem; color:#5b6676; white-space:nowrap; }
   
     /* Tela E-mails (caixa de correio) */
-    .mail-caixa{display:grid;grid-template-columns:220px minmax(0,380px) minmax(0,1fr);min-height:620px;overflow:hidden}
+    .mail-caixa{display:grid;grid-template-columns:var(--mail-c1,220px) 9px var(--mail-c2,380px) 9px minmax(320px,1fr);min-height:620px;overflow:hidden}
+    .mail-pastas,.mail-lista{border-right:0 !important;min-width:0}
+    .mail-divisor{position:relative;cursor:col-resize;background:#fff;border-left:1px solid #e2e8f0;touch-action:none;user-select:none}
+    .mail-divisor::after{content:"";position:absolute;left:3px;top:50%;width:3px;height:36px;margin-top:-18px;border-radius:3px;background:#cbd5e1}
+    .mail-divisor:hover,.mail-divisor.ativo{background:#ecfdf5}.mail-divisor:hover::after,.mail-divisor.ativo::after{background:#059669}
+    .mail-chip{font-size:12px;font-weight:700;border:1px solid #e2e8f0;border-radius:999px;padding:3px 10px;background:#fff;color:#334155}
+    .mail-chip:hover{background:#f1f5f9}.mail-chip.on{background:#059669;border-color:#059669;color:#fff}
     .mail-pastas{border-right:1px solid #e2e8f0;padding:12px}
     .mail-pastas-lista{display:flex;flex-direction:column;gap:2px}
     .mail-pastas-lista button{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:8px 10px;border-radius:9px;font-size:14px;font-weight:700;color:#334155;text-align:left}
@@ -490,7 +496,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     .mail-item:hover{background:#f8fafc}
     .mail-item.on{background:#f0fdf4;border-left-color:#059669}
     .mail-leitura{padding:18px 22px;overflow-y:auto;max-height:calc(100vh - 170px);min-width:0}
-    @media (max-width: 1023px){.mail-caixa{grid-template-columns:1fr}.mail-pastas{border-right:0;border-bottom:1px solid #e2e8f0}.mail-pastas-lista{flex-direction:row;flex-wrap:wrap}.mail-pastas-lista button{width:auto}.mail-lista{border-right:0;border-bottom:1px solid #e2e8f0}.mail-lista-itens{max-height:340px;min-height:0}.mail-leitura{max-height:none}}
+    @media (max-width: 1023px){.mail-caixa{grid-template-columns:1fr}.mail-divisor{display:none}.mail-pastas{border-right:0;border-bottom:1px solid #e2e8f0}.mail-pastas-lista{flex-direction:row;flex-wrap:wrap}.mail-pastas-lista button{width:auto}.mail-lista{border-right:0;border-bottom:1px solid #e2e8f0}.mail-lista-itens{max-height:340px;min-height:0}.mail-leitura{max-height:none}}
 </style>
 </head>
 <body class="bg-slate-200 min-h-screen" data-page="app">
@@ -1454,15 +1460,16 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
                   <div id="emailFiltroDest" class="mail-pastas-lista"></div>
                 </div>
               </aside>
+              <div class="mail-divisor" data-mail-col="1" role="separator" aria-orientation="vertical" title="Arraste para ajustar · duplo clique: tamanho padrão"></div>
               <div class="mail-lista">
-                <div class="flex gap-2 border-b p-2">
-                  <input id="emailBusca" oninput="renderCaixaEmails()" placeholder="Pesquisar assunto, destinatário…" class="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm">
-                  <select id="emenvAno" onchange="renderCaixaEmails()" class="rounded-lg border px-2 py-2 text-sm"><option value="">Todos</option></select>
-                  <select id="emenvMes" onchange="renderCaixaEmails()" class="rounded-lg border px-2 py-2 text-sm"><option value="">Mês</option><option value="01">Jan</option><option value="02">Fev</option><option value="03">Mar</option><option value="04">Abr</option><option value="05">Mai</option><option value="06">Jun</option><option value="07">Jul</option><option value="08">Ago</option><option value="09">Set</option><option value="10">Out</option><option value="11">Nov</option><option value="12">Dez</option></select>
-                  <button type="button" onclick="carregarEmailsEnviados()" title="Atualizar" aria-label="Atualizar" class="rounded-lg bg-slate-100 px-2.5 text-sm hover:bg-slate-200">🔄</button>
+                <div class="grid gap-1.5 border-b p-2">
+                  <div class="flex gap-2"><input id="emailBusca" oninput="renderCaixaEmails()" placeholder="Pesquisar assunto, destinatário…" class="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm"><button type="button" onclick="carregarEmailsEnviados()" title="Atualizar" aria-label="Atualizar" class="rounded-lg bg-slate-100 px-2.5 text-sm hover:bg-slate-200">🔄</button></div>
+                  <div class="flex flex-wrap items-center gap-1.5"><label for="emailDe" class="text-[11px] font-bold uppercase text-slate-500">De</label><input id="emailDe" type="date" onchange="emailPeriodoManual()" class="rounded-lg border px-2 py-1.5 text-sm"><label for="emailAte" class="text-[11px] font-bold uppercase text-slate-500">Até</label><input id="emailAte" type="date" onchange="emailPeriodoManual()" class="rounded-lg border px-2 py-1.5 text-sm"></div>
+                  <div id="emailAtalhosData" class="flex flex-wrap gap-1.5"><button type="button" data-email-atalho="hoje" onclick="emailAtalhoData('hoje')" class="mail-chip">Hoje</button><button type="button" data-email-atalho="7" onclick="emailAtalhoData('7')" class="mail-chip">7 dias</button><button type="button" data-email-atalho="30" onclick="emailAtalhoData('30')" class="mail-chip">30 dias</button><button type="button" data-email-atalho="mes" onclick="emailAtalhoData('mes')" class="mail-chip">Este mês</button><button type="button" data-email-atalho="tudo" onclick="emailAtalhoData('tudo')" class="mail-chip">Tudo</button></div>
                 </div>
                 <div id="emailLista" class="mail-lista-itens"></div>
               </div>
+              <div class="mail-divisor" data-mail-col="2" role="separator" aria-orientation="vertical" title="Arraste para ajustar · duplo clique: tamanho padrão"></div>
               <div id="emailLeitura" class="mail-leitura"></div>
             </div>
             <div id="emailComporModal" class="fixed inset-0 z-[70] hidden overflow-y-auto bg-slate-900/50 p-3 md:p-6" onclick="if(event.target===this)fecharComporEmail()">
@@ -2745,7 +2752,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     </div>
   </div>
 
-  <script src="app.js?v=emails-pendencias-relatorios-20261217-001"></script>
+  <script src="app.js?v=emails-ajustavel-20261217-002"></script>
   <script>
     /* Ponte de compatibilidade: garante as ações críticas da Agenda Mestra
        quando o navegador ainda usa uma cópia anterior de app.js. */
