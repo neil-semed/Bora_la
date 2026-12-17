@@ -82,6 +82,9 @@ const ACCESS_SCREEN_CATALOG = [
   { key: 'ajuda', label: 'Ajuda (FAQ, dicas e dúvidas)', editable: true, coAdminOnly: true },
   { key: 'avisos', label: 'Avisos administrativos', editable: true, coAdminOnly: true },
   { key: 'usuarios', label: 'Usuários · redefinir senha (exceto Admin)', editable: false, coAdminOnly: true },
+  { key: 'emails', label: 'E-mails', editable: true, coAdminOnly: true },
+  // Direito (não é tela): validar solicitação dispensando a proposta pedagógica.
+  { key: 'dispensarproposta', label: 'Dispensar proposta pedagógica (direito)', editable: false, coAdminOnly: true, direito: true },
 ];
 const CO_ADMIN_NAME = 'Co_Admin';
 // Agenda Mestra com "editar" (Admin ou perfil administrativo): mesmas edições do Admin.
@@ -153,6 +156,7 @@ const SCREEN_ROLES = {
   cooperativas: ['admin'],
   usuarios: ['admin'],
   avisos: ['admin'],
+  emails: ['admin'],
   perfisacesso: ['admin'],
   validadores: ['admin'],
   ajuda: ['admin'],
@@ -180,10 +184,10 @@ const ROLE_DEFAULT_SCREEN = {
 
 const ROLE_LABELS = { admin: 'Admin', escola: 'Escola', pedagogia: 'Pedagogia', motorista: 'Motorista', operacional: 'Administrativo', agente_externo: 'Agente Externo', financeiro: 'Financeiro' };
 const NATIVE_ROLE_MENU_DEFAULTS = {
-  escola: ['dashboard', 'pendencias', 'agenda', 'solicitacao', 'validacoes', 'relatorios', 'carrosolicitacoes', 'carronova'],
+  escola: ['dashboard', 'pendencias', 'agenda', 'solicitacao', 'validacoes', 'relatorios', 'carrosolicitacoes', 'carronova', 'emails'],
   pedagogia: ['dashboard', 'pendencias', 'agenda', 'solicitacao', 'validacoes', 'relatorios', 'carrosolicitacoes', 'carronova'],
   // Usuário Escola com função "Pedagogo(a)": menus próprios, começa igual à Escola.
-  escola_pedagogo: ['dashboard', 'pendencias', 'agenda', 'solicitacao', 'validacoes', 'relatorios', 'carrosolicitacoes', 'carronova'],
+  escola_pedagogo: ['dashboard', 'pendencias', 'agenda', 'solicitacao', 'validacoes', 'relatorios', 'carrosolicitacoes', 'carronova', 'emails'],
   motorista: ['dashboard', 'agenda', 'agendadata', 'agendageral', 'km', 'relatorios'],
   agente_externo: ['dashboard', 'pendenciascoop', 'solicitacoescoop', 'atfpcdcoop', 'km', 'relatorios', 'carrosolicitacoes', 'carronova'],
   financeiro: ['financeiro'],
@@ -1050,7 +1054,7 @@ function canEditScreen(screen) {
 }
 function defaultScreenForCurrentUser() {
   if (currentUser?.role !== 'operacional') return ROLE_DEFAULT_SCREEN[currentUser?.role] || 'dashboard';
-  return ACCESS_SCREEN_CATALOG.find((screen) => canViewScreen(screen.key))?.key || 'dashboard';
+  return ACCESS_SCREEN_CATALOG.find((screen) => !screen.direito && canViewScreen(screen.key))?.key || 'dashboard';
 }
 
 async function loadAccessProfiles() {
@@ -1074,7 +1078,7 @@ async function loadRoleScreenPermissions() {
 const MENU_GRUPOS = [
   { id: 'operacao', label: 'Operação', depoisDe: 'solicitacao', telas: ['financeiro', 'km', 'agendacombinada'] },
   { id: 'cadastros', label: 'Cadastros', telas: ['unidades', 'veiculos', 'motoristas', 'cooperativas', 'usuarios', 'perfisacesso', 'validadores'] },
-  { id: 'comunicacao', label: 'Comunicação', telas: ['avisos', 'ajuda'] },
+  { id: 'comunicacao', label: 'Comunicação', telas: ['avisos', 'emails', 'ajuda'] },
   { id: 'markcarro', label: 'MarkCarro', depoisDe: 'relatorios', telas: ['carrosolicitacoes', 'carronova'] },
 ];
 function menuAgrupadoAtivo() { return ['admin', 'operacional'].includes(currentUser?.role); }
@@ -1358,7 +1362,7 @@ async function openAvisosScreen() {
   populateAvisoFilters();
   renderAvisoRecipients();
   carregarAvisosEnviados();
-  trocarAbaAvisos(document.getElementById('avisosAbaEmails')?.classList.contains('hidden') === false ? 'emails' : 'sistema');
+  trocarAbaAvisos('sistema');
 }
 
 // Envia o aviso (sino + janela) e, se marcado, o e-mail no padrão visual.
@@ -1485,13 +1489,11 @@ let emailsEnviadosCache = [];
 const EMAIL_MASSA_MODO_LABEL = { um: '1 para 1', varios: '1 para N', todas: '1 para todas', automatico: 'Automático' };
 function trocarAbaAvisos(aba) {
   document.getElementById('avisosAbaSistema')?.classList.toggle('hidden', aba !== 'sistema');
-  document.getElementById('avisosAbaEmails')?.classList.toggle('hidden', aba !== 'emails');
   document.querySelectorAll('[data-avisos-aba]').forEach((b) => {
     const on = b.dataset.avisosAba === aba;
     b.classList.toggle('border-emerald-600', on); b.classList.toggle('text-emerald-800', on);
     b.classList.toggle('border-transparent', !on); b.classList.toggle('text-slate-500', !on);
   });
-  if (aba === 'emails') { document.getElementById('emailMassaFormWrap')?.classList.toggle('hidden', !podeEnviarAvisos()); renderEmailMassa(); carregarEmailsEnviados(); }
 }
 function emailMassaCandidatos() {
   const un = schools.filter((s) => s.active !== false).map((s) => ({ tipo: s.tipo === 'entidade' ? 'entidade' : 'escola', id: s.id, nome: s.name, email: String(s.email || '').trim() }));
@@ -1570,8 +1572,229 @@ async function dispararEmailMassa(modalidade, dest, assunto, mensagem) {
   }
   return '';
 }
+// ---- Tela E-mails (caixa de correio): Admin nativo; Co_Admin e Escola por permissão ----
+// Envio continua pela função atual (Brevo). A Escola só lê o que foi enviado à unidade.
+let emailPasta = 'enviados';
+let emailFiltroTipo = '';
+let emailSelId = '';
+let emailRascunhosCache = [];
+let emailRascunhoEditandoId = '';
+const EMAIL_PASTAS = [
+  ['enviados', '📤 Enviados'], ['automaticos', '⚙️ Automáticos'], ['falhas', '⚠️ Falhas'], ['rascunhos', '📝 Rascunhos'], ['modelos', '📋 Modelos'],
+];
+const EMAIL_FILTRO_TIPOS = [['', 'Todos'], ['escola', '🏫 Escolas'], ['entidade', '🏛️ Entidades'], ['cooperativa', '🚐 Cooperativas'], ['setor', '🧭 Setores']];
+function emailsSomenteLeitura() { return currentUser?.role === 'escola'; }
+function podeEnviarEmails() { return currentUser?.role === 'admin' || (currentUser?.role === 'operacional' && canEditScreen('emails')); }
+function emailTipoGrupo(d) { return ['escola', 'entidade', 'cooperativa'].includes(d?.tipo) ? d.tipo : 'setor'; }
+function emailDaMinhaUnidade(r) { return (r.destinatarios || []).some((d) => d.id && String(d.id) === String(currentUser?.schoolId || '')); }
+
+async function openEmailsScreen() {
+  if (!canViewScreen('emails')) return;
+  if (emailsSomenteLeitura()) emailPasta = 'recebidos';
+  else if (emailPasta === 'recebidos') emailPasta = 'enviados';
+  document.getElementById('btnNovoEmail')?.classList.toggle('hidden', !podeEnviarEmails());
+  document.getElementById('emailFiltroDestWrap')?.classList.toggle('hidden', emailsSomenteLeitura());
+  if (!emailsSomenteLeitura()) await Promise.all([loadAllProfiles(), loadSchools(), loadCooperativas()]);
+  await Promise.all([carregarEmailsEnviados(), carregarRascunhosEmail()]);
+}
+async function carregarEmailsEnviados() {
+  if (sb) {
+    const { data, error } = await sb.from('email_envios').select('*').order('created_at', { ascending: false }).limit(1000);
+    if (error) { const box = document.getElementById('emailLista'); if (box) box.innerHTML = `<p class="p-5 text-center text-sm text-red-600">Erro ao carregar. ${escapeHtml(error.message)}</p>`; return; }
+    emailsEnviadosCache = data || [];
+  }
+  const selAno = document.getElementById('emenvAno');
+  if (selAno) { const v = selAno.value; const anos = [...new Set(emailsEnviadosCache.map((r) => avisoAnoMes(r.created_at)[0]).filter(Boolean))].sort().reverse(); selAno.innerHTML = '<option value="">Todos</option>' + anos.map((a) => `<option>${a}</option>`).join(''); if (anos.includes(v)) selAno.value = v; }
+  renderCaixaEmails();
+}
+async function carregarRascunhosEmail() {
+  if (emailsSomenteLeitura() || !podeEnviarEmails()) { emailRascunhosCache = []; return; }
+  if (sb) {
+    const { data, error } = await sb.from('email_rascunhos').select('*').order('updated_at', { ascending: false });
+    if (error) { emailRascunhosCache = []; return; }
+    emailRascunhosCache = data || [];
+  }
+  preencherModelosEmail();
+  renderCaixaEmails();
+}
+function emailLinhasDaPasta(pasta) {
+  if (pasta === 'rascunhos' || pasta === 'modelos') return emailRascunhosCache.filter((r) => r.tipo === (pasta === 'modelos' ? 'modelo' : 'rascunho'));
+  return emailsEnviadosCache.filter((r) => {
+    if (pasta === 'recebidos') return r.status === 'enviado' && emailDaMinhaUnidade(r);
+    if (pasta === 'automaticos') return r.modalidade === 'automatico';
+    if (pasta === 'falhas') return r.status === 'falhou';
+    return r.modalidade !== 'automatico' && r.status === 'enviado';
+  });
+}
+function escolherPastaEmail(p) { emailPasta = p; emailSelId = ''; renderCaixaEmails(); }
+function escolherFiltroTipoEmail(t) { emailFiltroTipo = t; emailSelId = ''; renderCaixaEmails(); }
+function emailLinhasFiltradas() {
+  const q = (document.getElementById('emailBusca')?.value || '').trim().toLocaleLowerCase('pt-BR');
+  const mes = document.getElementById('emenvMes')?.value || '', ano = document.getElementById('emenvAno')?.value || '';
+  const rascunho = ['rascunhos', 'modelos'].includes(emailPasta);
+  return emailLinhasDaPasta(emailPasta).filter((r) => {
+    const [ra, rm] = avisoAnoMes(rascunho ? r.updated_at : r.created_at);
+    const ds = r.destinatarios || [];
+    const texto = `${r.assunto || ''} ${r.nome || ''} ${emailsSomenteLeitura() ? '' : ds.map((d) => `${d.nome || ''} ${d.email || ''}`).join(' ')}`.toLocaleLowerCase('pt-BR');
+    return (!ano || ra === ano) && (!mes || rm === mes) && (!q || texto.includes(q))
+      && (emailsSomenteLeitura() || !emailFiltroTipo || ds.some((d) => emailTipoGrupo(d) === emailFiltroTipo));
+  });
+}
+function emailParaResumo(r) {
+  if (emailsSomenteLeitura()) return 'Secretaria · Bora Lá';
+  const ds = r.destinatarios || [];
+  if (!ds.length) return r.tipo === 'modelo' ? (r.nome || 'Modelo') : '(sem destinatários)';
+  if (r.modalidade === 'todas') return `Todas as unidades e cooperativas (${ds.length})`;
+  return ds.length === 1 ? (ds[0].nome || ds[0].email) : `${ds.slice(0, 2).map((d) => d.nome || d.email).join(' · ')}${ds.length > 2 ? ` +${ds.length - 2}` : ''}`;
+}
+function emailDataCurta(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+function emailSituacaoTag(r) {
+  if (r.tipo) return '';
+  if (r.status === 'falhou') return '<span class="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-extrabold text-red-700">Falhou</span>';
+  if (r.modalidade === 'automatico') return '<span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-600">Automático</span>';
+  return emailsSomenteLeitura() ? '' : '<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">Enviado</span>';
+}
+function renderCaixaEmails() {
+  const pastasBox = document.getElementById('emailPastas'); if (!pastasBox) return;
+  const pastas = emailsSomenteLeitura() ? [['recebidos', '📥 Recebidos']] : EMAIL_PASTAS.filter(([p]) => podeEnviarEmails() || !['rascunhos', 'modelos'].includes(p));
+  pastasBox.innerHTML = pastas.map(([p, label]) => `<button type="button" class="${p === emailPasta ? 'on' : ''}" onclick="escolherPastaEmail('${p}')"><span>${label}</span><small>${emailLinhasDaPasta(p).length}</small></button>`).join('');
+  const filtroBox = document.getElementById('emailFiltroDest');
+  if (filtroBox) filtroBox.innerHTML = EMAIL_FILTRO_TIPOS.map(([t, label]) => `<button type="button" class="${t === emailFiltroTipo ? 'on' : ''}" onclick="escolherFiltroTipoEmail('${t}')"><span>${label}</span></button>`).join('');
+  const linhas = emailLinhasFiltradas();
+  if (!linhas.some((r) => r.id === emailSelId)) emailSelId = linhas[0]?.id || '';
+  const lista = document.getElementById('emailLista');
+  if (lista) lista.innerHTML = linhas.length ? linhas.map((r) => {
+    const rasc = !!r.tipo;
+    const preview = String(r.mensagem || '').replace(/\s+/g, ' ').slice(0, 110);
+    return `<button type="button" class="mail-item ${r.id === emailSelId ? 'on' : ''}" onclick="abrirEmailNaLeitura('${r.id}')">
+      <span class="flex items-baseline justify-between gap-2"><strong class="truncate text-sm text-slate-800">${escapeHtml(rasc && r.tipo === 'modelo' ? (r.nome || r.assunto || 'Modelo') : emailParaResumo(r))}</strong><span class="shrink-0 text-xs text-slate-500">${emailDataCurta(rasc ? r.updated_at : r.created_at)}</span></span>
+      <span class="mt-0.5 flex items-center gap-1.5 text-sm text-slate-700"><span class="truncate">${escapeHtml(r.assunto || '(sem assunto)')}</span>${emailSituacaoTag(r)}</span>
+      <span class="block truncate text-xs text-slate-500">${escapeHtml(preview)}</span></button>`;
+  }).join('') : `<p class="p-6 text-center text-sm text-slate-500">${emailLinhasDaPasta(emailPasta).length ? 'Nenhum e-mail com esses filtros.' : 'Nenhum e-mail nesta pasta.'}</p>`;
+  renderLeituraEmail();
+}
+function abrirEmailNaLeitura(id) {
+  emailSelId = id;
+  document.querySelectorAll('#emailLista .mail-item').forEach((b) => b.classList.toggle('on', b.getAttribute('onclick')?.includes(`'${id}'`)));
+  renderLeituraEmail();
+}
+function renderLeituraEmail() {
+  const box = document.getElementById('emailLeitura'); if (!box) return;
+  const r = [...emailsEnviadosCache, ...emailRascunhosCache].find((x) => x.id === emailSelId);
+  if (!r) { box.innerHTML = '<p class="py-16 text-center text-sm text-slate-400">Selecione um e-mail para ler.</p>'; return; }
+  const rasc = !!r.tipo;
+  const ds = r.destinatarios || [];
+  const por = allProfiles.find((x) => x.id === (r.sent_by || r.criado_por));
+  const btn = (txt, fn, cls = 'border text-slate-700 hover:bg-slate-50') => `<button type="button" onclick="${fn}" class="rounded-lg px-3 py-2 text-sm font-semibold ${cls}">${txt}</button>`;
+  let acoes = '';
+  if (podeEnviarEmails() && !emailsSomenteLeitura()) {
+    if (rasc) acoes = (r.tipo === 'modelo' ? btn('✉️ Usar modelo', `usarModeloEmail('${r.id}')`, 'bg-emerald-600 text-white hover:bg-emerald-700') : btn('✏️ Continuar', `abrirRascunhoEmail('${r.id}')`, 'bg-emerald-600 text-white hover:bg-emerald-700')) + btn('🗑️ Excluir', `excluirRascunhoEmail('${r.id}')`, 'border border-red-200 text-red-700 hover:bg-red-50');
+    else acoes = (r.modalidade !== 'automatico' ? btn('↻ Reenviar', `reenviarEmailMassa('${r.id}')`) + btn('⧉ Duplicar', `duplicarEmail('${r.id}')`) : '') + btn('📋 Salvar como modelo', `salvarEmailComoModelo('${r.id}')`);
+  }
+  let meta;
+  if (emailsSomenteLeitura()) {
+    const meu = ds.find((d) => String(d.id) === String(currentUser?.schoolId || ''));
+    meta = `De: Secretaria · Bora Lá · ${new Date(r.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${meu?.email ? `<br>Também enviado para: ${escapeHtml(meu.email)} (e-mail cadastrado)` : ''}`;
+  } else if (rasc) {
+    meta = `${r.tipo === 'modelo' ? 'Modelo' : 'Rascunho'}${r.nome ? ` · ${escapeHtml(r.nome)}` : ''} · atualizado em ${new Date(r.updated_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${por ? ` · por ${escapeHtml(por.full_name || por.email)}` : ''}${ds.length ? `<br>Destinatários: ${ds.length} · ${EMAIL_MASSA_MODO_LABEL[r.modalidade] || ''}` : ''}`;
+  } else {
+    const sit = r.status === 'enviado' ? `<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">Enviado · ${r.tentativas || 1} tentativa(s)</span>` : `<span class="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-extrabold text-red-700">Falhou</span> <span class="text-xs text-red-600">${escapeHtml(r.erro || '')}</span>`;
+    const lista = ds.map((d) => `<span class="mr-1 mb-1 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">${escapeHtml(d.nome || d.email)}</span>`).join('');
+    meta = `Por: ${escapeHtml(por ? (por.full_name || por.email) : (r.modalidade === 'automatico' ? 'Sistema' : '-'))} · ${new Date(r.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${EMAIL_MASSA_MODO_LABEL[r.modalidade] || r.modalidade} · ${sit}${r.tentativas > 1 ? `<br>Último envio: ${new Date(r.ultimo_envio_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}` : ''}
+      <details class="mt-1" ${ds.length <= 6 ? 'open' : ''}><summary class="cursor-pointer font-semibold text-emerald-700">Para (${ds.length})</summary><div class="mt-1">${lista}</div></details>`;
+  }
+  const corpo = String(r.mensagem || '').split(/\n{2,}/).map((b) => `<p class="mb-3">${escapeHtml(b).replace(/\n/g, '<br>')}</p>`).join('');
+  box.innerHTML = `<div class="flex flex-wrap items-start justify-between gap-2"><h3 class="text-lg font-bold text-slate-800">${escapeHtml(r.assunto || '(sem assunto)')}</h3><div class="flex flex-wrap gap-2">${acoes}</div></div>
+    <div class="mt-2 text-sm leading-relaxed text-slate-500">${meta}</div>
+    <div class="mt-3 border-t pt-4 text-sm leading-relaxed text-slate-800">${corpo || '<p class="text-slate-400">(sem mensagem)</p>'}</div>`;
+}
+
+// ---- Compor (mesmo formulário de antes, agora em janela) ----
+function abrirComporEmail(dados = null, rascunhoId = '') {
+  if (!podeEnviarEmails()) return;
+  emailRascunhoEditandoId = rascunhoId;
+  emailMassaModo = dados?.modalidade || 'varios';
+  emailMassaSel = new Set((dados?.destinatarios || []).map((d) => emailMassaChave(d)));
+  const as = document.getElementById('emailMassaAssunto'); if (as) as.value = dados?.assunto || '';
+  const ms = document.getElementById('emailMassaMensagem'); if (ms) ms.value = dados?.mensagem || '';
+  const bu = document.getElementById('emailMassaBusca'); if (bu) bu.value = '';
+  const sel = document.getElementById('emailModeloUsar'); if (sel) sel.value = '';
+  document.getElementById('emailComporTitulo').textContent = rascunhoId ? 'Rascunho' : 'Novo e-mail';
+  preencherModelosEmail();
+  renderEmailMassa();
+  document.getElementById('emailComporModal')?.classList.remove('hidden');
+}
+function fecharComporEmail() { document.getElementById('emailComporModal')?.classList.add('hidden'); emailRascunhoEditandoId = ''; }
+function duplicarEmail(id) {
+  const r = emailsEnviadosCache.find((x) => x.id === id); if (!r) return;
+  abrirComporEmail({ modalidade: r.modalidade === 'automatico' ? 'varios' : r.modalidade, destinatarios: r.modalidade === 'todas' ? [] : (r.destinatarios || []), assunto: r.assunto, mensagem: r.mensagem });
+}
+function abrirRascunhoEmail(id) {
+  const r = emailRascunhosCache.find((x) => x.id === id); if (!r) return;
+  abrirComporEmail(r, id);
+}
+function preencherModelosEmail() {
+  const sel = document.getElementById('emailModeloUsar'); if (!sel) return;
+  const modelos = emailRascunhosCache.filter((r) => r.tipo === 'modelo');
+  sel.innerHTML = '<option value="">— usar modelo —</option>' + modelos.map((m) => `<option value="${m.id}">${escapeHtml(m.nome || m.assunto || 'Modelo')}</option>`).join('');
+}
+function usarModeloEmail(id) {
+  const m = emailRascunhosCache.find((x) => x.id === id && x.tipo === 'modelo'); if (!m) return;
+  const aberto = !document.getElementById('emailComporModal')?.classList.contains('hidden');
+  if (!aberto) { abrirComporEmail({ modalidade: m.modalidade, destinatarios: m.destinatarios, assunto: m.assunto, mensagem: m.mensagem }); return; }
+  const as = document.getElementById('emailMassaAssunto'); if (as) as.value = m.assunto || '';
+  const ms = document.getElementById('emailMassaMensagem'); if (ms) ms.value = m.mensagem || '';
+  if ((m.destinatarios || []).length) { emailMassaModo = m.modalidade || 'varios'; emailMassaSel = new Set(m.destinatarios.map((d) => emailMassaChave(d))); }
+  renderEmailMassa();
+}
+async function gravarRascunhoEmail(reg, id = '') {
+  if (!sb) {
+    const agora = new Date().toISOString();
+    if (id) Object.assign(emailRascunhosCache.find((x) => x.id === id) || {}, reg, { updated_at: agora });
+    else emailRascunhosCache.unshift({ ...reg, id: 'demo-r-' + Date.now(), created_at: agora, updated_at: agora });
+    return true;
+  }
+  const q = id ? sb.from('email_rascunhos').update({ ...reg, updated_at: new Date().toISOString() }).eq('id', id) : sb.from('email_rascunhos').insert([reg]);
+  const { error } = await q;
+  if (error) { toast('❌ Não foi possível salvar: ' + error.message + ' (execute a migration 058).', true); return false; }
+  return true;
+}
+async function salvarRascunhoEmail(tipo) {
+  if (!podeEnviarEmails()) return;
+  const assunto = (document.getElementById('emailMassaAssunto')?.value || '').trim();
+  const mensagem = (document.getElementById('emailMassaMensagem')?.value || '').trim();
+  if (!assunto && !mensagem) { toast('⚠️ Escreva o assunto ou a mensagem.', true); return; }
+  let nome = null;
+  if (tipo === 'modelo') { nome = (window.prompt('Nome do modelo:', assunto) || '').trim(); if (!nome) return; }
+  const dest = emailMassaModo === 'todas' ? [] : emailMassaDestinatarios();
+  const reg = { tipo, nome, assunto, mensagem, modalidade: emailMassaModo, destinatarios: tipo === 'modelo' ? [] : dest, criado_por: currentUser.id };
+  const ok = await gravarRascunhoEmail(reg, tipo === 'rascunho' ? emailRascunhoEditandoId : '');
+  if (!ok) return;
+  toast(tipo === 'modelo' ? '📋 Modelo salvo.' : '📝 Rascunho salvo.');
+  if (tipo === 'rascunho') fecharComporEmail();
+  await carregarRascunhosEmail();
+}
+async function salvarEmailComoModelo(id) {
+  const r = emailsEnviadosCache.find((x) => x.id === id); if (!r || !podeEnviarEmails()) return;
+  const nome = (window.prompt('Nome do modelo:', r.assunto || '') || '').trim(); if (!nome) return;
+  if (await gravarRascunhoEmail({ tipo: 'modelo', nome, assunto: r.assunto, mensagem: r.mensagem, modalidade: ['um', 'varios', 'todas'].includes(r.modalidade) ? r.modalidade : 'varios', destinatarios: [], criado_por: currentUser.id })) {
+    toast('📋 Modelo salvo.'); await carregarRascunhosEmail();
+  }
+}
+async function excluirRascunhoEmail(id) {
+  const r = emailRascunhosCache.find((x) => x.id === id); if (!r || !podeEnviarEmails()) return;
+  if (!window.confirm(`Excluir ${r.tipo === 'modelo' ? 'o modelo' : 'o rascunho'} "${r.nome || r.assunto || ''}"?`)) return;
+  if (sb) { const { error } = await sb.from('email_rascunhos').delete().eq('id', id); if (error) { toast('❌ ' + error.message, true); return; } }
+  else emailRascunhosCache = emailRascunhosCache.filter((x) => x.id !== id);
+  emailSelId = '';
+  await carregarRascunhosEmail(); renderCaixaEmails();
+}
 async function enviarEmailMassa() {
-  if (!podeEnviarAvisos()) return;
+  if (!podeEnviarEmails()) return;
   const assunto = (document.getElementById('emailMassaAssunto')?.value || '').trim();
   const mensagem = (document.getElementById('emailMassaMensagem')?.value || '').trim();
   const dest = emailMassaDestinatarios();
@@ -1581,68 +1804,36 @@ async function enviarEmailMassa() {
   const btn = document.getElementById('btnEnviarEmailMassa'); if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
   const erro = sb ? await dispararEmailMassa(emailMassaModo, dest, assunto, mensagem) : '';
   const reg = { sent_by: currentUser.id, assunto, mensagem, modalidade: emailMassaModo, destinatarios: dest, status: erro ? 'falhou' : 'enviado', erro: erro || null };
-  if (sb) { const { error } = await sb.from('email_envios').insert([reg]); if (error) toast('⚠️ E-mail processado, mas o histórico não foi gravado: ' + error.message + ' (execute a migration 050).', true); }
+  if (sb) { const { error } = await sb.from('email_envios').insert([reg]); if (error) toast('⚠️ E-mail processado, mas o histórico não foi gravado: ' + error.message + ' (execute a migration 058).', true); }
   else emailsEnviadosCache.unshift({ ...reg, id: 'demo-' + Date.now(), created_at: new Date().toISOString(), ultimo_envio_em: new Date().toISOString(), tentativas: 1 });
   renderEmailMassaPreview();
   if (erro) { toast('❌ Não foi possível enviar: ' + erro, true); }
   else {
     toast(`✉️ E-mail enviado para ${dest.length} destinatário(s)${sb ? '' : ' (modo demo)'}.`);
-    document.getElementById('emailMassaAssunto').value = ''; document.getElementById('emailMassaMensagem').value = '';
-    emailMassaSel.clear(); renderEmailMassa();
+    const rascunhoUsado = emailRascunhoEditandoId;
+    fecharComporEmail();
+    if (rascunhoUsado) { if (sb) await sb.from('email_rascunhos').delete().eq('id', rascunhoUsado); else emailRascunhosCache = emailRascunhosCache.filter((x) => x.id !== rascunhoUsado); await carregarRascunhosEmail(); }
+    emailMassaSel.clear(); emailPasta = 'enviados'; emailSelId = '';
   }
   carregarEmailsEnviados();
 }
-async function carregarEmailsEnviados() {
-  if (sb) {
-    const { data, error } = await sb.from('email_envios').select('*').order('created_at', { ascending: false }).limit(1000);
-    if (error) { const tb = document.getElementById('emailsEnviadosTabela'); if (tb) tb.innerHTML = `<tr><td colspan="6" class="px-3 py-6 text-center text-sm text-red-600">Erro ao carregar. ${escapeHtml(error.message)}</td></tr>`; return; }
-    emailsEnviadosCache = data || [];
-  }
-  const selAno = document.getElementById('emenvAno');
-  if (selAno) { const v = selAno.value; const anos = [...new Set(emailsEnviadosCache.map((r) => avisoAnoMes(r.created_at)[0]).filter(Boolean))].sort().reverse(); selAno.innerHTML = '<option value="">Todos</option>' + anos.map((a) => `<option>${a}</option>`).join(''); if (anos.includes(v)) selAno.value = v; }
-  const selDest = document.getElementById('emenvDest');
-  if (selDest) {
-    const v = selDest.value; const mapa = new Map();
-    emailsEnviadosCache.forEach((r) => (r.destinatarios || []).forEach((d) => mapa.set(String(d.email).toLowerCase(), d.nome || d.email)));
-    const lista = [...mapa.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
-    selDest.innerHTML = '<option value="">Todos</option>' + lista.map(([e, n]) => `<option value="${escapeHtml(e)}">${escapeHtml(n)}</option>`).join('');
-    if (mapa.has(v)) selDest.value = v;
-  }
-  renderEmailsEnviados();
-}
-function renderEmailsEnviados() {
-  const tb = document.getElementById('emailsEnviadosTabela');
-  if (!tb) return;
-  const mes = document.getElementById('emenvMes')?.value || '', ano = document.getElementById('emenvAno')?.value || '';
-  const modo = document.getElementById('emenvModo')?.value || '', dest = document.getElementById('emenvDest')?.value || '';
-  const anoEf = ano || (mes ? String(new Date().getFullYear()) : '');
-  const rows = emailsEnviadosCache.filter((r) => {
-    const [ra, rm] = avisoAnoMes(r.created_at);
-    return (!anoEf || ra === anoEf) && (!mes || rm === mes) && (!modo || r.modalidade === modo)
-      && (!dest || (r.destinatarios || []).some((d) => String(d.email).toLowerCase() === dest));
-  });
-  if (!rows.length) { tb.innerHTML = `<tr><td colspan="6" class="px-3 py-6 text-center text-sm text-slate-500">${emailsEnviadosCache.length ? 'Nenhum e-mail encontrado com esses filtros.' : 'Nenhum e-mail enviado.'}</td></tr>`; return; }
-  tb.innerHTML = rows.map((r) => {
-    const ds = r.destinatarios || [];
-    const por = allProfiles.find((x) => x.id === r.sent_by);
-    const nomes = ds.map((d) => escapeHtml(d.nome || d.email)).join(', ');
-    const destHtml = ds.length === 1 ? escapeHtml(ds[0].nome || ds[0].email) : `<details><summary class="cursor-pointer text-blue-700">${ds.length} · ver lista</summary><div class="mt-1 text-xs text-slate-600">${nomes}</div></details>`;
-    const sit = r.status === 'enviado'
-      ? `<span class="font-semibold text-emerald-700">✅ Enviado</span>${r.tentativas > 1 ? `<div class="text-[11px] text-slate-400">reenviado em ${new Date(r.ultimo_envio_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</div>` : ''}`
-      : `<span class="font-semibold text-red-600">❌ Falhou</span><div class="text-[11px] text-slate-500">${escapeHtml(r.erro || '')}</div>${podeEnviarAvisos() && r.modalidade !== 'automatico' ? `<button type="button" onclick="reenviarEmailMassa('${r.id}')" class="mt-1 rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">↻ Tentar de novo</button>` : ''}`;
-    return `<tr class="border-b border-slate-100 align-top"><td class="px-3 py-2 whitespace-nowrap">${new Date(r.created_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</td><td class="px-3 py-2">${escapeHtml(r.assunto)}</td><td class="px-3 py-2"><span class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-extrabold text-indigo-800">${EMAIL_MASSA_MODO_LABEL[r.modalidade] || r.modalidade}</span></td><td class="px-3 py-2">${destHtml}</td><td class="px-3 py-2">${escapeHtml(por ? (por.full_name || por.email) : '-')}</td><td class="px-3 py-2">${sit}</td></tr>`;
-  }).join('');
-}
 async function reenviarEmailMassa(id) {
-  if (!podeEnviarAvisos()) return;
+  if (!podeEnviarEmails()) return;
   const r = emailsEnviadosCache.find((x) => x.id === id);
-  if (!r) return;
+  if (!r || r.modalidade === 'automatico') return;
+  if (!window.confirm(`Reenviar "${r.assunto}" para ${(r.destinatarios || []).length} destinatário(s)?`)) return;
   toast('↻ Reenviando…');
   const erro = sb ? await dispararEmailMassa(r.modalidade, r.destinatarios || [], r.assunto, r.mensagem) : '';
   const patch = { status: erro ? 'falhou' : 'enviado', erro: erro || null, tentativas: (r.tentativas || 1) + 1, ultimo_envio_em: new Date().toISOString() };
   if (sb) await sb.from('email_envios').update(patch).eq('id', id); else Object.assign(r, patch);
   toast(erro ? '❌ Ainda não foi possível enviar: ' + erro : '✉️ E-mail reenviado.', !!erro);
   carregarEmailsEnviados();
+}
+// E-mails automáticos enviados à unidade: ficam no histórico para a Escola ler na tela E-mails.
+function registrarEmailUnidade(schoolId, assunto, texto, email, ok) {
+  if (!schoolId || !email) return;
+  const s = schools.find((x) => x.id === schoolId);
+  registrarEmailAutomatico(assunto, texto, [{ tipo: s?.tipo === 'entidade' ? 'entidade' : 'escola', id: schoolId, nome: s?.name || schoolName(schoolId) || 'Unidade', email }], ok);
 }
 
 // ---- Agenda: aviso da viagem selecionada (unidade solicitante e/ou motoristas) ----
@@ -2044,7 +2235,7 @@ function nativeRoleMenuEnabled(role, key) {
   const row = rolePermRow(role, key);
   if (row) return !!row.can_view;
   // Relatórios só aparece para Escola/Motorista quando o Admin liberar; as abas do MarkCarro também.
-  if (['carrosolicitacoes', 'carronova'].includes(key)) return false;
+  if (['carrosolicitacoes', 'carronova', 'emails'].includes(key)) return false;
   // Dashboard da Cooperativa só aparece quando o Admin liberar.
   if (role === 'agente_externo' && key === 'dashboard') return false;
   if (role === 'pedagogia' && key === 'solicitacao') return false;
@@ -2467,7 +2658,9 @@ async function notifyValidadoresSetor(trip, title, message, setorId = null) {
 async function notifyRequesterEmail(trip, subject, text, html = '') {
   const to = (trip?.requester_email || '').trim();
   if (!to) return false;
-  return tentarEnviarEmailAutomatico(to, subject, text, appSettings.email_copia_setor || appSettings.remetente_email || '', html);
+  const ok = await tentarEnviarEmailAutomatico(to, subject, text, appSettings.email_copia_setor || appSettings.remetente_email || '', html);
+  registrarEmailUnidade(trip.school_id, subject, text, to, ok);
+  return ok;
 }
 function buildRequesterPassengerEmail(trip, link = '') {
   const data = trip.trip_date ? new Date(trip.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-';
@@ -2573,6 +2766,7 @@ function showScreen(name, el) {
     cooperativas: ['Cooperativas', 'E-mail de cada cooperativa e assinatura do setor'],
     usuarios: ['Usuários', 'Perfil, unidade e motorista vinculado de cada login'],
     avisos: ['Avisos administrativos', 'Envie comunicados para usuários e perfis do sistema'],
+    emails: ['E-mails', 'Registro dos e-mails enviados pelo sistema'],
     perfisacesso: ['Perfis de acesso', 'Telas e permissões dos perfis administrativos'],
     validadores: ['Validadores', 'Público-alvo, setor responsável e prerrogativas pedagógicas'],
     ajuda: ['Ajuda', 'Perguntas do FAQ, dicas ⓘ e dúvidas dos operadores'],
@@ -2617,6 +2811,7 @@ function showScreen(name, el) {
   if (name === 'cooperativas') { renderCooperativas(); fillSettingsForm(); }
   if (name === 'usuarios') openUsuariosScreen();
   if (name === 'avisos') openAvisosScreen();
+  if (name === 'emails') openEmailsScreen();
   if (name === 'perfisacesso') { Promise.all([loadAccessProfiles(), loadRoleScreenPermissions()]).then(renderAccessProfiles); }
   if (name === 'validadores') openValidadoresScreen().then(() => aplicarSomenteConsulta('screen-validadores', 'validadores'));
   if (name === 'ajuda') openAjudaAdmin();
@@ -2681,6 +2876,7 @@ async function refreshDadosDaTela(name) {
     if (name === 'cooperativas') { renderCooperativas(); fillSettingsForm(); }
     if (name === 'usuarios') openUsuariosScreen();
     if (name === 'avisos') openAvisosScreen();
+    if (name === 'emails') openEmailsScreen();
     if (name === 'validadores') openValidadoresScreen().then(() => aplicarSomenteConsulta('screen-validadores', 'validadores'));
     if (name === 'ajuda') openAjudaAdmin();
     if (name === 'relatorios') populateRelatorioFilters();
@@ -4598,6 +4794,7 @@ async function sendEmailUnidade() {
   if (!sb) { closeEmailUnidadeModal(); toast('✉️ E-mail enviado à unidade (modo demo).'); return; }
   const btn = document.getElementById('btnEnviarEmailUnidade'); if (btn) btn.disabled = true;
   const ok = await tentarEnviarEmailAutomatico(para, assunto, texto, copia && copia.toLowerCase() !== para.toLowerCase() ? copia : '', html);
+  registrarEmailUnidade(agenda.find((a) => a.id === agendaLinhaSelecionada)?.school_id, assunto, texto, para, ok);
   if (btn) btn.disabled = false;
   if (ok) { closeEmailUnidadeModal(); toast('✉️ E-mail enviado à unidade.'); return; }
   toast(`❌ Não foi possível enviar. ${ultimoErroEnvioAutomatico || ''}`, true);
@@ -4864,6 +5061,12 @@ function renderAgenda() {
       if (isAgendaEditor && a.doc_status === 'nao_enviado' && a.situacao !== 'cancelada' && a.status !== 'rejected') {
         const propostaBtn = `<button onclick="solicitarPropostaPedagogica('${a.id}')" class="text-blue-600 hover:text-blue-800 text-xs font-medium ml-2" title="Tornar o envio da proposta uma pendência da unidade">📄 Solicitar proposta</button>`;
         acoes = acoes === SEM_ACOES_AGENDA ? propostaBtn : acoes + propostaBtn;
+      }
+      if (podeDispensarProposta() && primeiraDaSerie(a) && a.situacao !== 'cancelada' && a.status !== 'rejected') {
+        const dispBtn = propostaDispensada(a)
+          ? `<button onclick="desfazerDispensaProposta('${a.id}')" class="text-amber-700 hover:text-amber-900 text-xs font-medium ml-2" title="Volta a exigir a proposta pedagógica">↺ Desfazer dispensa</button>`
+          : (a.doc_status !== 'aceito' ? `<button onclick="dispensarPropostaPedagogica('${a.id}')" class="text-amber-700 hover:text-amber-900 text-xs font-medium ml-2" title="Validar sem proposta pedagógica">📄 Dispensar proposta</button>` : '');
+        if (dispBtn) acoes = acoes === SEM_ACOES_AGENDA ? dispBtn : acoes + dispBtn;
       }
 
       if (isAgendaEditor) {
@@ -5982,7 +6185,7 @@ function navPendencias(blocos, tipoFiltro, extras = []) {
   const nav = document.getElementById('pendenciasNav'); if (!nav) return;
   const sel = document.getElementById('pendenciasFiltroTipo');
   const qtd = {}; let total = 0;
-  blocos.forEach(([tipo, html]) => { const n = (String(html).match(/data-qtd="(\d+)"/g) || []).reduce((t, m) => t + Number(m.replace(/\D/g, '')), 0); qtd[tipo] = (qtd[tipo] || 0) + n; total += n; });
+  blocos.forEach(([tipo, html]) => { const n = (String(html).match(/data-qtd="(\d+)"/g) || []).reduce((t, m) => t + Number(m.replace(/\D/g, '')), 0); qtd[tipo] = (qtd[tipo] || 0) + n; if (tipo !== 'vencidas') total += n; });
   const tipos = [...new Set([...blocos.map(([t]) => t), ...extras])];
   const rotulo = (t) => [...(sel?.options || [])].find((o) => o.value === t)?.textContent || t;
   const item = (t, label, n) => `<button type="button" data-tipo="${t}" class="${(tipoFiltro || '') === t ? 'on' : ''}" onclick="escolherTipoPendencia('${t}')">${escapeHtml(label)}<span data-qtd-tipo="${t}">${n === '' ? '' : n}</span></button>`;
@@ -6086,7 +6289,79 @@ function limparFiltrosPendencias() {
   const tipo = document.getElementById('pendenciasFiltroTipo'); if (tipo) tipo.value = '';
   const publico = document.getElementById('pendenciasFiltroPublico'); if (publico) publico.value = '';
   const ocultar = document.getElementById('pendenciasOcultarPassadas'); if (ocultar) ocultar.checked = true;
+  const ano = document.getElementById('pendenciasFiltroAno'); if (ano) ano.value = '';
   renderPendencias();
+}
+function populatePendenciasAnoFilter() {
+  const sel = document.getElementById('pendenciasFiltroAno'); if (!sel) return;
+  const atual = new Date().getFullYear();
+  const anos = new Set([atual, atual + 1]);
+  agenda.forEach((a) => { const y = Number(String(a.trip_date || '').slice(0, 4)); if (y) anos.add(y); });
+  const v = sel.value;
+  sel.innerHTML = '<option value="">Todos</option>' + [...anos].sort((x, y) => y - x).map((y) => `<option value="${y}">${y}</option>`).join('');
+  if ([...sel.options].some((o) => o.value === v)) sel.value = v;
+}
+
+// ---- Dispensar proposta pedagógica: nativo no Admin; direito liberável ao Co_Admin ----
+const DISPENSA_PROPOSTA_PREFIXO = 'Proposta pedagógica dispensada pelo Admin';
+function podeDispensarProposta() {
+  return currentUser?.role === 'admin' || (currentUser?.role === 'operacional' && canViewScreen('dispensarproposta'));
+}
+function propostaDispensada(a) {
+  return a?.doc_status === 'aceito' && String(a.doc_parecer_comentario || '').startsWith(DISPENSA_PROPOSTA_PREFIXO);
+}
+// Grava na viagem e nas demais datas ativas da série, sem encerrar a fila inicial do Admin.
+async function gravarDispensaNaSerie(trip, patch) {
+  const ids = serieDaViagem(trip).filter((x) => x.id === trip.id || !['cancelada', 'reprovada'].includes(x.situacao)).map((x) => x.id);
+  if (sb) {
+    const { error } = await sb.from('excursions').update(patch).in('id', ids);
+    if (error) { toast('❌ Erro ao atualizar: ' + error.message, true); return false; }
+  } else { agenda.filter((x) => ids.includes(x.id)).forEach((x) => Object.assign(x, patch)); saveDemoData(); }
+  return ids.length;
+}
+function dispensarPropostaPedagogica(id) {
+  const trip = agenda.find((a) => a.id === id);
+  if (!trip || !podeDispensarProposta()) return;
+  document.getElementById('dispensaPropostaModal')?.remove();
+  const quando = trip.trip_date ? new Date(trip.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-';
+  const serie = trip.recurrence_group_id ? serieDaViagem(trip).filter((x) => !['cancelada', 'reprovada'].includes(x.situacao)).length : 1;
+  const m = document.createElement('div');
+  m.id = 'dispensaPropostaModal';
+  m.className = 'fixed inset-0 z-[80] grid place-items-center bg-slate-900/50 p-4';
+  m.innerHTML = `<div class="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
+    <h3 class="text-lg font-bold text-slate-800">Dispensar proposta pedagógica</h3>
+    <p class="mt-1 text-sm text-slate-500">${escapeHtml(originName(trip) || '-')} → ${escapeHtml(trip.destination || '-')} · ${quando}</p>
+    <label class="mt-4 mb-1 block text-xs font-bold uppercase tracking-wide text-slate-500">Motivo (opcional)</label>
+    <textarea id="dispensaPropostaMotivo" rows="3" maxlength="300" class="w-full rounded-lg border px-3 py-2 text-sm"></textarea>
+    <p class="mt-2 text-xs text-slate-500">A solicitação fica validada sem proposta${serie > 1 ? ` · vale para as ${serie} datas da série` : ''}. Nenhum aviso é enviado. Pode ser desfeito.</p>
+    <div class="mt-4 flex justify-end gap-2"><button type="button" onclick="document.getElementById('dispensaPropostaModal').remove()" class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancelar</button><button type="button" onclick="confirmarDispensaProposta('${trip.id}')" class="rounded-lg bg-amber-600 px-4 py-2 text-sm font-bold text-white hover:bg-amber-700">Dispensar e validar</button></div>
+  </div>`;
+  m.addEventListener('click', (e) => { if (e.target === m) m.remove(); });
+  document.body.appendChild(m);
+  document.getElementById('dispensaPropostaMotivo')?.focus();
+}
+async function confirmarDispensaProposta(id) {
+  const trip = agenda.find((a) => a.id === id);
+  if (!trip || !podeDispensarProposta()) return;
+  const motivo = (document.getElementById('dispensaPropostaMotivo')?.value || '').trim();
+  const agora = new Date().toISOString();
+  const comentario = DISPENSA_PROPOSTA_PREFIXO + (motivo ? ` — ${motivo}` : '.');
+  const n = await gravarDispensaNaSerie(trip, { doc_status: 'aceito', doc_parecer_comentario: comentario, doc_parecer_por: currentUser.id, doc_parecer_em: agora, pedagogy_approved_by: currentUser.id, pedagogy_approved_at: agora });
+  if (!n) return;
+  await logDocHistory(id, 'aceito', trip.validation_sector_id || trip.setor_pedagogico_atual, trip.validation_sector_id || trip.setor_pedagogico_atual, comentario);
+  document.getElementById('dispensaPropostaModal')?.remove();
+  await loadAgenda(); renderAgenda(); renderPendencias(); renderDashboard();
+  toast(`✅ Proposta dispensada${n > 1 ? ` (${n} datas da série)` : ''}.`);
+}
+async function desfazerDispensaProposta(id) {
+  const trip = agenda.find((a) => a.id === id);
+  if (!trip || !podeDispensarProposta() || !propostaDispensada(trip)) return;
+  if (!window.confirm('Desfazer a dispensa? A solicitação volta a aguardar a proposta pedagógica.')) return;
+  const temArquivo = !!(trip.doc_drive_url || trip.doc_filename);
+  const n = await gravarDispensaNaSerie(trip, { doc_status: temArquivo ? 'em_analise' : 'nao_enviado', doc_parecer_comentario: null, doc_parecer_por: null, doc_parecer_em: null, pedagogy_approved_by: null, pedagogy_approved_at: null });
+  if (!n) return;
+  await loadAgenda(); renderAgenda(); renderPendencias(); renderDashboard();
+  toast('↺ Dispensa desfeita.');
 }
 
 async function solicitarPropostaPedagogica(id) {
@@ -6119,17 +6394,25 @@ function renderPendencias() {
   const dataFiltro = document.getElementById('pendenciasFiltroData')?.value || '';
   const tipoFiltro = document.getElementById('pendenciasFiltroTipo')?.value || '';
   const publicoFiltro = document.getElementById('pendenciasFiltroPublico')?.value || '';
-  const veOcultar = ehEscola || currentUser.role === 'pedagogia';
-  document.getElementById('pendenciasOcultarPassadasWrap')?.classList.toggle('hidden', !veOcultar);
+  populatePendenciasAnoFilter();
+  const anoFiltro = document.getElementById('pendenciasFiltroAno')?.value || '';
   // Com uma data escolhida no filtro, a viagem aparece mesmo que já tenha passado.
-  const ocultarPassadas = veOcultar && !dataFiltro && document.getElementById('pendenciasOcultarPassadas')?.checked !== false;
-  const recentes = agenda.slice()
+  // As passadas não somem: ficam na fila "Vencidas".
+  const ocultarPassadas = !dataFiltro && document.getElementById('pendenciasOcultarPassadas')?.checked !== false;
+  const base = agenda.slice()
     .filter((a) => (!unidadeFiltro || a.school_id === unidadeFiltro)
-      && (!ocultarPassadas || !viagemJaPassou(a))
+      && (!anoFiltro || String(a.trip_date || '').startsWith(anoFiltro))
       && (!dataFiltro || a.trip_date === dataFiltro)
       && publicoAlvoCorresponde(a, publicoFiltro))
     .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
-  const abertas = recentes.filter((a) => !['cancelada', 'reprovada'].includes(a.situacao) && a.status !== 'rejected');
+  const recentes = base.filter((a) => !ocultarPassadas || !viagemJaPassou(a));
+  const abertasDe = (lista) => lista.filter((a) => !['cancelada', 'reprovada'].includes(a.situacao) && a.status !== 'rejected');
+  const abertas = abertasDe(recentes);
+  const abertasPassadas = ocultarPassadas ? abertasDe(base.filter((a) => viagemJaPassou(a))) : [];
+  // Fila "Vencidas": cada viagem aparece uma vez, com o motivo da pendência.
+  const vencidas = []; const vistasVenc = new Set();
+  const addVencidas = (lista, motivo, acao = () => '') => lista.forEach((a) => { if (vistasVenc.has(a.id)) return; vistasVenc.add(a.id); vencidas.push(pendenciaCard(a, { badge: motivo, tone: 'red', action: acao(a) })); });
+  const blocoVencidas = () => ['vencidas', pendenciaBloco('Vencidas', 'Pendências com a data da viagem já passada (ocultas nas demais filas).', vencidas, '🗂️', 'red')];
   const semValidacao = abertas.filter(aguardaParecerPedagogico);
   // P4: sem setor responsável — visível ao Admin e a todos os validadores.
   const semSetor = abertas.filter((a) => !['aceito', 'rejeitado'].includes(a.doc_status) && viagemSemSetor(a) && primeiraDaSerie(a));
@@ -6137,7 +6420,7 @@ function renderPendencias() {
   const reenvio = abertas.filter((a) => ['solicitada', 'correcoes'].includes(a.doc_status));
   const botaoAgenda = (a) => (ehAdmin || currentUser.role === 'pedagogia') ? `<button onclick="abrirAgendaDaPendencia('${a.trip_date}')" class="w-full min-w-0 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-700">Abrir agenda da data</button>` : '';
   const botaoValidacaoAdmin = (a) => ehAdmin ? `<button onclick="abrirValidacaoDaPendencia('${a.id}')" class="w-full min-w-0 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm font-bold text-violet-700 hover:bg-violet-100">Validação pedagógica</button>` : '';
-  const acoesAdmin = (a, { incluirReprovacao = false } = {}) => semAcoesPend ? '' : `<div class="grid grid-cols-2 gap-2">${botaoAgenda(a)}${botaoValidacaoAdmin(a)}${incluirReprovacao ? `<button onclick="openRejectModal('${a.id}')" class="min-w-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-100">Reprovar solicitação</button>` : ''}${a.doc_status === 'nao_enviado' ? `<button onclick="solicitarPropostaPedagogica('${a.id}')" class="min-w-0 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-100">Solicitar proposta</button>` : ''}</div>`;
+  const acoesAdmin = (a, { incluirReprovacao = false } = {}) => semAcoesPend ? '' : `<div class="grid grid-cols-2 gap-2">${botaoAgenda(a)}${botaoValidacaoAdmin(a)}${incluirReprovacao ? `<button onclick="openRejectModal('${a.id}')" class="min-w-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-bold text-red-700 hover:bg-red-100">Reprovar solicitação</button>` : ''}${a.doc_status === 'nao_enviado' ? `<button onclick="solicitarPropostaPedagogica('${a.id}')" class="min-w-0 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-bold text-blue-700 hover:bg-blue-100">Solicitar proposta</button>` : ''}${podeDispensarProposta() && a.doc_status !== 'aceito' && primeiraDaSerie(a) ? `<button onclick="dispensarPropostaPedagogica('${a.id}')" class="min-w-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-bold text-amber-800 hover:bg-amber-100">Dispensar proposta</button>` : ''}</div>`;
 
   const introTitulo = document.getElementById('pendenciasIntroTitulo');
   const introTexto = document.getElementById('pendenciasIntroTexto');
@@ -6149,7 +6432,11 @@ function renderPendencias() {
   if (ehAdmin) {
     // Viagens já aprovadas, em rota ou concluídas são históricas: mesmo nas bases
     // antigas (sem admin_processed_at preenchido) elas não podem voltar à fila.
-    const novas = abertas.filter((a) => !a.admin_processed_at && ['pending', 'pedagogy_approved'].includes(a.status));
+    const ehNova = (a) => !a.admin_processed_at && ['pending', 'pedagogy_approved'].includes(a.status);
+    const novas = abertas.filter(ehNova);
+    addVencidas(abertasPassadas.filter(ehNova), 'Nova solicitação', (a) => acoesAdmin(a, { incluirReprovacao: true }));
+    addVencidas(abertasPassadas.filter(aguardaParecerPedagogico), 'Sem validação pedagógica', (a) => acoesAdmin(a));
+    addVencidas(abertasPassadas.filter((a) => ['solicitada', 'correcoes'].includes(a.doc_status)), 'Proposta aguardada', (a) => acoesAdmin(a));
     const canceladasPelaUnidade = recentes.filter((a) => a.situacao === 'cancelada' && a.cancelled_by && a.cancelled_by === a.created_by);
     const listagensConferencia = abertas.filter((a) => a.listagem_status === 'enviada' || (lvTemControle(a) && (a.driver_ids || []).some((did) => lvStatus(a, did) === 'enviada')));
     // Pedidos de correção da listagem feitos pela escola.
@@ -6168,8 +6455,9 @@ function renderPendencias() {
       ['proposta', pendenciaBloco('Proposta pedagógica aguardada', 'Solicitada pelo Admin ou devolvida pela Pedagogia.', reenvio.map((a) => pendenciaCard(a, { badge: a.doc_status === 'solicitada' ? 'Solicitada à unidade' : 'Aguardando reenvio', tone: 'blue', detail: escapeHtml(a.doc_parecer_comentario || 'Aguardando proposta pedagógica da unidade.'), action: acoesAdmin(a) })), '📄', 'blue')],
       ['listagem', pendenciaBloco('Listagens para conferência', 'Listagens enviadas pelas unidades e aguardando análise do Admin.', [...cardsCorrecao, ...cardsConferencia], '👥', 'blue')],
       ['canceladas', pendenciaBloco('Canceladas pela unidade', 'Também chegam como notificação para o Admin e o motorista.', canceladasPelaUnidade.map((a) => pendenciaCard(a, { badge: 'Cancelada pela unidade', tone: 'red', detail: escapeHtml(a.cancel_reason || 'Sem motivo informado.') })), '🚫', 'red')],
+      ...(ocultarPassadas ? [blocoVencidas()] : []),
     ];
-    container.innerHTML = blocos.filter(([tipo]) => !tipoFiltro || tipoFiltro === tipo).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
+    container.innerHTML = blocos.filter(([tipo]) => (tipoFiltro ? tipoFiltro === tipo : tipo !== 'vencidas')).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
     navPendencias(blocos, tipoFiltro, sb ? ['financeiro'] : []);
     if ((!tipoFiltro || tipoFiltro === 'financeiro') && sb) {
       sb.from('finance_requests').select('*').in('status', ['solicitado', 'em_analise']).order('created_at', { ascending: true }).then(({ data, error }) => {
@@ -6200,6 +6488,11 @@ function renderPendencias() {
     const aConfirmar = minhas.filter((a) => a.admin_decision === 'aprovada' && !a.escola_confirmada_em && !['rejected', 'completed', 'in_transit'].includes(a.status));
     const listagens = minhas.filter((a) => viagemValidadaCompletamente(a) && precisaListagemComNomesDocumentos(a) && ['nao_enviada', 'rejeitada'].includes(a.listagem_status || 'nao_enviada'));
     const pcdPendentes = minhas.filter((a) => a.pcd_list_status === 'rejeitada');
+    const minhasPassadas = abertasPassadas.filter((a) => a.school_id === currentUser.schoolId && primeiraDaSerie(a));
+    addVencidas(minhasPassadas.filter((a) => a.status === 'pending' && (a.doc_status || 'nao_enviado') === 'nao_enviado'), 'Proposta não enviada');
+    addVencidas(minhasPassadas.filter((a) => a.doc_status === 'rejeitado'), 'Proposta rejeitada');
+    addVencidas(minhasPassadas.filter((a) => ['solicitada', 'correcoes'].includes(a.doc_status)), 'Proposta solicitada');
+    addVencidas(abertasPassadas.filter((a) => a.school_id === currentUser.schoolId && a.admin_decision === 'aprovada' && !a.escola_confirmada_em && !['rejected', 'completed', 'in_transit'].includes(a.status)), 'Confirmação pendente');
     const botaoProposta = (a) => `<button onclick="openDocUploadModal('${a.id}')" class="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white hover:bg-blue-700">${a.doc_status === 'correcoes' ? 'Reenviar proposta' : a.doc_status === 'rejeitado' ? 'Enviar nova proposta' : 'Enviar proposta'}</button>`;
     const botaoLista = (a) => `<button onclick="openListagemVeiculoModal('${a.id}')" class="shrink-0 rounded-lg border border-emerald-200 bg-emerald-100 px-3 py-2 text-sm font-bold text-emerald-800 hover:bg-emerald-200">${a.listagem_status === 'rejeitada' ? 'Corrigir listagem' : 'Preencher listagem'}</button>`;
     const blocosEscola = [
@@ -6216,17 +6509,21 @@ function renderPendencias() {
         return [pendenciaCard(a, { badge: a.listagem_status === 'rejeitada' ? 'Listagem para corrigir' : 'Listagem para enviar', tone: 'emerald', detail: prazoListagemHtml(a), action: acaoLista })];
       }), '👥', 'emerald')],
       ['listagem', pendenciaBloco('Correções em Listagem PCD', 'A unidade deve revisar os dados de estudante PCD e respectivo apoio.', pcdPendentes.map((a) => pendenciaCard(a, { badge: 'Lista PCD pendente', tone: 'amber', detail: escapeHtml(a.pcd_list_reason || 'Revise a listagem PCD.'), action: `<button onclick="openPcdCorrectionModal('${a.id}')" class="shrink-0 rounded-lg bg-amber-600 px-3 py-2 text-sm font-bold text-white">Refazer listagem PCD</button>` })), '♿', 'amber')],
+      ...(ocultarPassadas ? [blocoVencidas()] : []),
     ];
-    container.innerHTML = blocosEscola.filter(([tipo]) => !tipoFiltro || tipoFiltro === tipo).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
+    container.innerHTML = blocosEscola.filter(([tipo]) => (tipoFiltro ? tipoFiltro === tipo : tipo !== 'vencidas')).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
     navPendencias(blocosEscola, tipoFiltro);
   } else {
     const botaoValidacao = (a) => `<button onclick="abrirValidacaoDaPendencia('${a.id}')" class="shrink-0 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white hover:bg-emerald-700">Abrir solicitação</button>`;
+    addVencidas(filaPedagogia(abertasPassadas.filter(aguardaParecerPedagogico)), 'Aguardando Pedagogia', botaoValidacao);
+    addVencidas(filaPedagogia(abertasPassadas.filter((a) => ['solicitada', 'correcoes'].includes(a.doc_status))), 'Proposta aguardada', botaoValidacao);
     const blocosPedagogia = [
       ['semsetor', blocoSemSetor()],
       ['validacao', pendenciaBloco('Solicitações sem validação pedagógica', 'Em ordem de criação; aguardando parecer da Pedagogia.', filaPedagogia(semValidacao).map((a) => pendenciaCard(a, { badge: 'Aguardando Pedagogia', tone: 'amber', detail: seloSerieHtml(a), action: botaoValidacao(a) })), '⏳', 'amber')],
       ['proposta', pendenciaBloco('Proposta aguardando da unidade', 'Pedido do Admin ou correção solicitada pela Pedagogia.', filaPedagogia(reenvio).map((a) => pendenciaCard(a, { badge: a.doc_status === 'solicitada' ? 'Solicitada pelo Admin' : 'Aguardando reenvio', tone: 'blue', detail: escapeHtml(a.doc_parecer_comentario || 'Aguardando proposta pedagógica da unidade.'), action: botaoValidacao(a) })), '📄', 'blue')],
+      ...(ocultarPassadas ? [blocoVencidas()] : []),
     ];
-    container.innerHTML = blocosPedagogia.filter(([tipo]) => !tipoFiltro || tipoFiltro === tipo).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
+    container.innerHTML = blocosPedagogia.filter(([tipo]) => (tipoFiltro ? tipoFiltro === tipo : tipo !== 'vencidas')).map(([, html]) => html).join('') || '<p class="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">Nenhuma pendência para este filtro.</p>';
     navPendencias(blocosPedagogia, tipoFiltro);
   }
 }
@@ -7248,6 +7545,7 @@ async function prepararLinkPassageiros(id) {
     + pa(`Preencha o cadastro de passageiros pelo link abaixo (nome completo, tipo e número do documento):<br><a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`)
     + pa('Quantidade máxima: conforme a capacidade dos veículos atribuídos. Não é obrigatório preencher toda a capacidade.'));
   const enviado = await tentarEnviarEmailAutomatico(trip.requester_email, assunto, corpo, '', htmlAprov);
+  registrarEmailUnidade(trip.school_id, assunto, corpo, trip.requester_email, enviado);
   if (enviado) {
     await updateExcursion(id, { passenger_access_notified_at: new Date().toISOString() });
     await loadAgenda();
@@ -10938,7 +11236,9 @@ async function sendNotificarViagensEmails() {
   const assunto = tituloNotificacaoViagens(data);
   let enviados = 0;
   for (const grupo of grupos.values()) {
-    if (await tentarEnviarEmailAutomatico(grupo.email, assunto, buildNotificacaoViagensText(grupo.rows), '', buildNotificacaoViagensHtml(grupo.rows))) enviados++;
+    const okGrupo = await tentarEnviarEmailAutomatico(grupo.email, assunto, buildNotificacaoViagensText(grupo.rows), '', buildNotificacaoViagensHtml(grupo.rows));
+    registrarEmailUnidade(grupo.rows[0]?.school_id, assunto, buildNotificacaoViagensText(grupo.rows), grupo.email, okGrupo);
+    if (okGrupo) enviados++;
   }
   // Mantém a prévia aberta: permite conferir os destinatários e reenviar sem refazer os filtros.
   if (enviados === grupos.size) { toast(`✉️ Notificação enviada para ${enviados} unidade(s). A página continua aberta para conferência.`); return; }
@@ -11133,6 +11433,8 @@ function resumoRelatorioHtml(tipo, rows, viagens = []) {
 }
 async function renderRelatorioPreview() {
   const tipo = document.getElementById('relTipo')?.value || 'escala';
+  if (relModo === 'painel') { const pbox = document.getElementById('relatorioPreview'); if (pbox) { pbox.innerHTML = '<p class="p-5 text-center text-sm text-slate-500">Carregando painel…</p>'; await renderRelatorioPainel(pbox, tipo); } return; }
+  relPainelCharts.forEach((c) => c.destroy()); relPainelCharts = [];
   if (tipo === 'escala') { renderEscalaPreview(); const box=document.getElementById('relatorioPreview'); const viagens=escalaRowsOrdenadas(); if(box && viagens.length) box.insertAdjacentHTML('afterbegin',resumoRelatorioHtml(tipo,viagens.map(relatorioDadosViagem),viagens)); return; }
   const box = document.getElementById('relatorioPreview'); if (!box) return;
   box.innerHTML = '<p class="p-5 text-center text-sm text-slate-500">Carregando relatório…</p>';
@@ -11140,6 +11442,203 @@ async function renderRelatorioPreview() {
   if (!rows.length) { box.innerHTML = '<p class="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-500">Nenhum registro encontrado para os filtros selecionados.</p>'; return; }
   const headers = Object.keys(rows[0]);
   box.innerHTML = `${resumoRelatorioHtml(tipo,rows,relatorioFiltroBase())}<div class="mb-3 text-sm font-semibold text-slate-800">${escapeHtml(tituloRelatorio())} <span class="font-normal text-slate-500">· ${rows.length} registro(s)</span></div><div class="overflow-x-auto rounded-xl border border-slate-300"><table class="w-full min-w-[900px] text-left text-xs"><thead><tr style="background:#0f172a;color:#ffffff">${headers.map((h) => `<th style="background:#0f172a;color:#ffffff;border:1px solid #334155;padding:0.65rem 0.5rem;font-weight:700">${escapeHtml(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr class="odd:bg-white even:bg-slate-50">${headers.map((h) => `<td class="border px-2 py-2 align-top">${escapeHtml(String(r[h] ?? '-'))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+
+// ---- Relatórios: visão Painel (indicadores + gráficos). A Tabela continua sendo a visão inicial. ----
+let relModo = 'tabela';
+let relPainelCharts = [];
+const REL_COR = { verde: '#059669', verdeClaro: '#bfe6d6', azul: '#1d4ed8', vermelho: '#b91c1c', laranja: '#d97706', cinza: '#94a3b8', roxo: '#7c3aed' };
+function setRelModo(modo) {
+  relModo = modo === 'painel' ? 'painel' : 'tabela';
+  document.querySelectorAll('[data-rel-modo]').forEach((b) => {
+    const on = b.dataset.relModo === relModo;
+    b.classList.toggle('bg-emerald-600', on); b.classList.toggle('text-white', on); b.classList.toggle('text-slate-700', !on);
+  });
+  renderRelatorioPreview();
+}
+function relContar(lista, chaveFn) {
+  const m = new Map();
+  lista.forEach((x) => { const k = chaveFn(x); if (k === null || k === undefined || k === '') return; m.set(k, (m.get(k) || 0) + 1); });
+  return m;
+}
+function relSomar(lista, chaveFn, valorFn) {
+  const m = new Map();
+  lista.forEach((x) => { const k = chaveFn(x); if (!k) return; m.set(k, (m.get(k) || 0) + (Number(valorFn(x)) || 0)); });
+  return m;
+}
+function relTop(mapa, n = 8) { return [...mapa.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); }
+function relMeses(lista, dataFn) { return [...new Set(lista.map((x) => String(dataFn(x) || '').slice(0, 7)).filter((k) => /^\d{4}-\d{2}$/.test(k)))].sort(); }
+function relGrafMes(titulo, lista, dataFn, series) {
+  const meses = relMeses(lista, dataFn);
+  if (!meses.length) return null;
+  return { titulo, largo: true, tipo: 'bar', labels: meses.map(monthLabel), datasets: series.map((s, i) => ({
+    type: s.linha ? 'line' : 'bar', label: s.label,
+    data: meses.map((k) => lista.filter((x) => String(dataFn(x) || '').slice(0, 7) === k && (!s.filtro || s.filtro(x))).reduce((t, x) => t + (s.valor ? Number(s.valor(x)) || 0 : 1), 0)),
+    backgroundColor: s.cor || (i ? REL_COR.azul : REL_COR.verdeClaro), borderColor: s.cor || REL_COR.azul, borderRadius: 5, maxBarThickness: 70, tension: .35, pointRadius: 3, order: s.linha ? 1 : 2 + i,
+  })) };
+}
+function relGrafRosca(titulo, partes) {
+  const p = partes.filter(([, v]) => v > 0);
+  if (!p.length) return null;
+  return { titulo, tipo: 'doughnut', labels: p.map(([l]) => l), datasets: [{ data: p.map(([, v]) => v), backgroundColor: p.map(([, , c]) => c), borderWidth: 0 }] };
+}
+function relGrafBarrasH(titulo, mapa, cor = REL_COR.verde, n = 8, fmt = null) {
+  const top = relTop(mapa, n);
+  if (!top.length) return null;
+  return { titulo, tipo: 'hbar', labels: top.map(([l]) => String(l).length > 34 ? String(l).slice(0, 33) + '…' : l), datasets: [{ label: titulo, data: top.map(([, v]) => fmt ? Math.round(v) : v), backgroundColor: cor, borderRadius: 4, maxBarThickness: 22 }] };
+}
+async function relPainelGraficos(tipo) {
+  const unidadeDe = (a) => schoolName(a.school_id) || a.requester_name || originName(a) || '-';
+  if (tipo === 'escala') {
+    const v = escalaRowsOrdenadas();
+    const motoristas = new Map(); v.forEach((a) => (a.driver_ids || []).forEach((d) => motoristas.set(driverLabel(d), (motoristas.get(driverLabel(d)) || 0) + 1)));
+    const dias = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const porDia = dias.map((_, i) => v.filter((a) => a.trip_date && new Date(a.trip_date + 'T00:00').getDay() === i).length);
+    return [
+      relGrafMes('Viagens escaladas por mês', v, (a) => a.trip_date, [{ label: 'Viagens' }]),
+      porDia.some(Boolean) ? { titulo: 'Viagens por dia da semana', tipo: 'bar', labels: dias, datasets: [{ label: 'Viagens', data: porDia, backgroundColor: REL_COR.verde, borderRadius: 5, maxBarThickness: 50 }] } : null,
+      relGrafBarrasH('Motoristas mais escalados', motoristas, REL_COR.azul),
+      relGrafBarrasH('Unidades com mais viagens', relContar(v, unidadeDe)),
+    ];
+  }
+  const v = relatorioFiltroBase();
+  if (tipo === 'solicitacoes') {
+    const aprov = (a) => a.admin_decision === 'aprovada';
+    return [
+      relGrafMes('Solicitações por mês · barras = solicitadas · linha = aprovadas', v, (a) => a.trip_date, [{ label: 'Solicitadas' }, { label: 'Aprovadas', linha: true, filtro: aprov }]),
+      relGrafRosca('Situação', [['Aprovadas', v.filter(aprov).length, REL_COR.verde], ['Reprovadas', v.filter((a) => a.admin_decision === 'reprovada' || a.situacao === 'reprovada').length, REL_COR.vermelho], ['Canceladas', v.filter((a) => a.situacao === 'cancelada').length, REL_COR.laranja], ['Pendentes', v.filter((a) => !['aprovada', 'reprovada'].includes(a.admin_decision) && !['cancelada', 'reprovada'].includes(a.situacao)).length, REL_COR.cinza]]),
+      relGrafBarrasH('Unidades que mais solicitaram', relContar(v, unidadeDe)),
+      relGrafBarrasH('Destinos mais frequentes', relContar(v, (a) => a.destination), REL_COR.azul),
+    ];
+  }
+  if (tipo === 'validacoes') {
+    const st = (s) => v.filter((a) => (a.doc_status || 'nao_enviado') === s).length;
+    const setorDe = (a) => validationSectors.find((s) => s.id === a.validation_sector_id)?.name || SETOR_PEDAGOGICO_LABELS[a.setor_pedagogico_atual] || '';
+    const comParecer = v.filter((a) => a.doc_parecer_em && a.doc_uploaded_at && ['aceito', 'rejeitado', 'correcoes'].includes(a.doc_status));
+    const prazo = relSomar(comParecer, setorDe, (a) => Math.max(0, (new Date(a.doc_parecer_em) - new Date(a.doc_uploaded_at)) / 86400000));
+    const qtdSetor = relContar(comParecer, setorDe);
+    const media = new Map([...prazo.entries()].map(([k, t]) => [k, Math.round((t / (qtdSetor.get(k) || 1)) * 10) / 10]));
+    return [
+      relGrafMes('Pareceres por mês', v.filter((a) => a.doc_parecer_em), (a) => a.doc_parecer_em, [{ label: 'Aceitas', filtro: (a) => a.doc_status === 'aceito', cor: REL_COR.verde }, { label: 'Correções', filtro: (a) => a.doc_status === 'correcoes', cor: REL_COR.laranja }, { label: 'Rejeitadas', filtro: (a) => a.doc_status === 'rejeitado', cor: REL_COR.vermelho }]),
+      relGrafRosca('Proposta pedagógica', [['Aceitas', st('aceito'), REL_COR.verde], ['Em análise', st('em_analise'), REL_COR.azul], ['Correções', st('correcoes'), REL_COR.laranja], ['Rejeitadas', st('rejeitado'), REL_COR.vermelho], ['Solicitadas', st('solicitada'), REL_COR.roxo], ['Não enviadas', st('nao_enviado'), REL_COR.cinza]]),
+      relGrafBarrasH('Pareceres por setor', qtdSetor, REL_COR.verde),
+      relGrafBarrasH('Prazo médio do parecer (dias) por setor', media, REL_COR.azul),
+    ];
+  }
+  if (tipo === 'atf') {
+    const va = v.filter((a) => a.atf_status !== 'nao_precisa' || (a.pca_count || 0) > 0);
+    const rec = (a) => a.atf_cooperativa_response === 'rejeitada';
+    return [
+      relGrafMes('ATF por mês', va, (a) => a.trip_date, [{ label: 'Emitidas', filtro: (a) => a.atf_status === 'emitida', cor: REL_COR.verde }, { label: 'Aguardando', filtro: (a) => a.atf_status !== 'emitida' && !rec(a) && a.atf_status !== 'nao_precisa', cor: REL_COR.laranja }, { label: 'Recusadas', filtro: rec, cor: REL_COR.vermelho }]),
+      relGrafRosca('Situação da ATF', [['Emitidas', va.filter((a) => a.atf_status === 'emitida').length, REL_COR.verde], ['Aguardando', va.filter((a) => a.atf_status !== 'emitida' && !rec(a) && a.atf_status !== 'nao_precisa').length, REL_COR.laranja], ['Recusadas', va.filter(rec).length, REL_COR.vermelho]]),
+      relGrafRosca('Transporte PCD', [['Confirmados', va.filter((a) => a.pcd_cooperativa_confirmado_em).length, REL_COR.verde], ['Enviados à coop', va.filter((a) => a.pcd_cooperativa_enviado_em && !a.pcd_cooperativa_confirmado_em).length, REL_COR.azul], ['Negados', va.filter((a) => a.pcd_cooperativa_response === 'negada').length, REL_COR.vermelho]]),
+      relGrafBarrasH('Listagens por situação', relContar(va, (a) => LISTAGEM_STATUS_LABELS[a.listagem_status || 'nao_enviada'] || a.listagem_status), REL_COR.azul),
+    ];
+  }
+  if (tipo === 'financeiro') {
+    if (sb) { const { data } = await sb.from('finance_requests').select('*').order('created_at', { ascending: false }); financeRequests = data || []; }
+    const f = financeRequests;
+    const viagemDe = (x) => agenda.find((a) => a.finance_request_id === x.id || a.id === x.root_excursion_id);
+    return [
+      relGrafMes('Valor solicitado × deferido por mês (R$)', f, (x) => x.created_at, [{ label: 'Solicitado', valor: (x) => x.requested_total }, { label: 'Deferido', linha: true, filtro: (x) => x.status === 'deferido', valor: (x) => x.approved_total ?? x.requested_total }]),
+      relGrafRosca('Situação dos aportes', [['Deferidos', f.filter((x) => x.status === 'deferido').length, REL_COR.verde], ['Indeferidos', f.filter((x) => x.status === 'indeferido').length, REL_COR.vermelho], ['Aguardando', f.filter((x) => !['deferido', 'indeferido'].includes(x.status)).length, REL_COR.laranja]]),
+      relGrafBarrasH('Valor solicitado por unidade (R$)', relSomar(f, (x) => { const a = viagemDe(x); return a ? unidadeDe(a) : ''; }, (x) => x.requested_total), REL_COR.verde, 8, true),
+    ];
+  }
+  if (tipo === 'cancelamentos') {
+    const vc = v.filter((a) => a.situacao === 'cancelada' || a.situacao === 'reprovada' || a.admin_decision === 'reprovada' || a.doc_status === 'rejeitado');
+    const res = (a) => (a.situacao === 'cancelada' ? 'Cancelada' : (a.admin_decision === 'reprovada' || a.situacao === 'reprovada') ? 'Reprovada' : 'Proposta rejeitada');
+    const motivo = (a) => String(a.situacao === 'cancelada' ? (a.cancel_reason || 'Sem motivo') : (a.admin_decision_reason || a.rejection_reason || a.doc_parecer_comentario || 'Sem motivo')).trim();
+    const quem = (a) => { const id = a.situacao === 'cancelada' ? a.cancelled_by : (a.admin_decision === 'reprovada' || a.situacao === 'reprovada') ? a.admin_decision_by : a.doc_parecer_por; const p = profilesById[id] || (allProfiles || []).find((x) => x.id === id); return p ? (p.role === 'operacional' ? 'Administrativo' : ROLE_LABELS[p.role] || p.role) : 'Não identificado'; };
+    return [
+      relGrafMes('Ocorrências por mês', vc, (a) => a.trip_date, [{ label: 'Canceladas', filtro: (a) => res(a) === 'Cancelada', cor: REL_COR.laranja }, { label: 'Reprovadas', filtro: (a) => res(a) === 'Reprovada', cor: REL_COR.vermelho }, { label: 'Propostas rejeitadas', filtro: (a) => res(a) === 'Proposta rejeitada', cor: REL_COR.roxo }]),
+      relGrafRosca('Quem cancelou / reprovou', [...relContar(vc, quem).entries()].map(([k, n], i) => [k, n, [REL_COR.verde, REL_COR.azul, REL_COR.laranja, REL_COR.vermelho, REL_COR.roxo, REL_COR.cinza][i % 6]])),
+      relGrafBarrasH('Motivos mais frequentes', relContar(vc, motivo), REL_COR.laranja),
+    ];
+  }
+  if (tipo === 'km') {
+    const inicio = document.getElementById('relFiltroInicio')?.value || '', fim = document.getElementById('relFiltroFim')?.value || '', motorista = document.getElementById('relFiltroMotorista')?.value || '';
+    const cooperativaId = currentUser?.role === 'agente_externo' ? currentUser.cooperativaId : '';
+    const proprio = currentUser?.role === 'motorista' ? currentUser.driverId : '';
+    const k = (kmLogs || []).filter((x) => (!cooperativaId || kmDaCooperativa(x, cooperativaId)) && (!proprio || x.driver_id === proprio) && (!inicio || x.log_date >= inicio) && (!fim || x.log_date <= fim) && (!motorista || x.driver_id === motorista));
+    return [
+      relGrafMes('KM rodados por mês', k, (x) => x.log_date, [{ label: 'KM', valor: (x) => x.km_rodado }]),
+      relGrafBarrasH('KM por cooperativa', relSomar(k, (x) => cooperativaById(driverCooperativaId(x.driver_id))?.name || 'Sem cooperativa', (x) => x.km_rodado), REL_COR.azul, 8, true),
+      relGrafBarrasH('KM por motorista', relSomar(k, (x) => drivers.find((d) => d.id === x.driver_id)?.name || '-', (x) => x.km_rodado), REL_COR.verde, 10, true),
+    ];
+  }
+  if (tipo === 'veiculos') {
+    const rows = await relatorioLinhas();
+    const placas = new Map(rows.map((r) => [r.Placa, r]));
+    const usoPorPlaca = new Map();
+    v.filter((a) => !['cancelada', 'reprovada'].includes(a.situacao)).forEach((a) => (a.driver_ids || []).forEach((d) => { const pl = driverVehicle(d)?.plate; if (pl && placas.has(pl)) usoPorPlaca.set(pl, (usoPorPlaca.get(pl) || 0) + 1); }));
+    const uniq = [...placas.values()];
+    return [
+      relGrafRosca('Veículos por tipo', [...relContar(uniq, (r) => r.Tipo).entries()].map(([k, n], i) => [k, n, [REL_COR.verde, REL_COR.azul, REL_COR.laranja, REL_COR.cinza][i % 4]])),
+      relGrafBarrasH('Veículos por cooperativa', relContar(uniq, (r) => r.Cooperativa), REL_COR.azul),
+      relGrafBarrasH('Viagens por veículo no período', usoPorPlaca, REL_COR.verde, 10),
+    ];
+  }
+  return [];
+}
+async function renderRelatorioPainel(box, tipo) {
+  relPainelCharts.forEach((c) => c.destroy()); relPainelCharts = [];
+  const graficos = (await relPainelGraficos(tipo)).filter(Boolean);
+  let resumo = '';
+  if (tipo === 'escala') { const v = escalaRowsOrdenadas(); resumo = v.length ? resumoRelatorioHtml(tipo, v.map(relatorioDadosViagem), v) : ''; }
+  else { const rows = await relatorioLinhas(); resumo = rows.length ? resumoRelatorioHtml(tipo, rows, relatorioFiltroBase()) : ''; }
+  if (!graficos.length && !resumo) { box.innerHTML = '<p class="rounded-lg bg-slate-50 p-5 text-center text-sm text-slate-500">Nenhum registro encontrado para os filtros selecionados.</p>'; return; }
+  box.innerHTML = `${resumo}<div class="mb-3 text-sm font-semibold text-slate-800">${escapeHtml(tituloRelatorio())} <span class="font-normal text-slate-500">· painel</span></div>
+    <div class="grid gap-3 lg:grid-cols-2">${graficos.map((g, i) => `<div class="rounded-xl border bg-white p-3 ${g.largo ? 'lg:col-span-2' : ''}"><div class="mb-2 text-sm font-bold text-slate-700">${escapeHtml(g.titulo)}</div><div style="position:relative;height:${g.tipo === 'hbar' ? Math.max(160, g.labels.length * 30 + 30) : 260}px"><canvas id="relPainelChart${i}"></canvas></div></div>`).join('')}</div>`;
+  if (!window.Chart) return;
+  const eixo = { grid: { display: false }, ticks: { color: '#64748b', font: { size: 11 } } };
+  graficos.forEach((g, i) => {
+    const ctx = document.getElementById(`relPainelChart${i}`); if (!ctx) return;
+    const rosca = g.tipo === 'doughnut', h = g.tipo === 'hbar';
+    relPainelCharts.push(new Chart(ctx, {
+      type: rosca ? 'doughnut' : 'bar',
+      data: { labels: g.labels, datasets: g.datasets },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false, indexAxis: h ? 'y' : 'x',
+        plugins: { legend: { display: rosca || g.datasets.length > 1, position: rosca ? 'right' : 'top', align: 'start', labels: { boxWidth: 12, color: '#475569', font: { size: 12 } } } },
+        ...(rosca ? { cutout: '62%' } : { scales: { x: h ? { beginAtZero: true, ticks: { precision: 0, color: '#64748b' }, grid: { color: '#f1f5f9' } } : eixo, y: h ? { ...eixo, ticks: { color: '#334155', font: { size: 11 } } } : { beginAtZero: true, ticks: { precision: 0, color: '#64748b' }, grid: { color: '#f1f5f9' } } } }),
+      },
+      plugins: rosca ? [] : [dashRotuloBarras],
+    }));
+  });
+}
+async function exportRelatorioPainelPDF() {
+  if (!window.jspdf) { toast('⚠️ Gerador de PDF indisponível.', true); return; }
+  const tipo = document.getElementById('relTipo')?.value || 'escala';
+  const box = document.getElementById('relatorioPreview');
+  if (!relPainelCharts.length) await renderRelatorioPainel(box, tipo);
+  if (!relPainelCharts.length) { toast('⚠️ Não há dados para o painel.', true); return; }
+  const { jsPDF } = window.jspdf; const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight();
+  let y = await addBoraLaPdfHeader(doc, `${tituloRelatorio()} · Painel`, `Período: ${escalaPeriodoLabel()} · Gerado em ${new Date().toLocaleString('pt-BR')}`);
+  // Indicadores (mesmos cards da tela).
+  const cards = [...box.querySelectorAll('.grid > div.rounded-lg')].map((c) => [c.children[0]?.textContent.trim(), c.children[1]?.textContent.trim()]).filter(([l]) => l);
+  if (cards.length) {
+    doc.autoTable({ startY: y, head: [cards.map(([l]) => l)], body: [cards.map(([, v]) => v)], theme: 'grid', styles: { fontSize: 7.5, cellPadding: 1.6, halign: 'center' }, headStyles: { fillColor: [229, 231, 235], textColor: [17, 24, 39] }, bodyStyles: { fontStyle: 'bold', fontSize: 10 } });
+    y = doc.lastAutoTable.finalY + 5;
+  }
+  const blocos = [...box.querySelectorAll('canvas[id^="relPainelChart"]')].map((cv) => ({ cv, largo: cv.closest('.lg\\:col-span-2') != null, titulo: cv.closest('.rounded-xl')?.firstElementChild?.textContent || '' }));
+  const margem = 10, gap = 6, meia = (W - margem * 2 - gap) / 2;
+  let x = margem, alturaLinha = 0;
+  for (const b of blocos) {
+    const w = b.largo ? W - margem * 2 : meia;
+    const h = Math.min(w * (b.cv.height / b.cv.width), b.largo ? 70 : 78) + 6;
+    if (b.largo && x !== margem) { y += alturaLinha + gap; x = margem; alturaLinha = 0; }
+    if (y + h > H - 12) { doc.addPage(); y = 14; x = margem; alturaLinha = 0; }
+    doc.setFontSize(8.5); doc.setFont('helvetica', 'bold'); doc.setTextColor(30, 41, 59); doc.text(b.titulo, x, y + 3);
+    const ih = h - 6, iw = Math.min(w, ih * (b.cv.width / b.cv.height));
+    doc.addImage(b.cv.toDataURL('image/png', 1), 'PNG', x, y + 5, iw, ih);
+    alturaLinha = Math.max(alturaLinha, h);
+    if (b.largo || x !== margem) { y += alturaLinha + gap; x = margem; alturaLinha = 0; } else x = margem + meia + gap;
+  }
+  const pages = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= pages; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(120); doc.text(`Página ${i} de ${pages}`, W - 30, H - 6); }
+  doc.save(`bora-la-${tipo}-painel-${Date.now()}.pdf`);
 }
 
 async function exportRelatorioExcel() {
@@ -11152,6 +11651,7 @@ async function exportRelatorioExcel() {
 
 async function exportRelatorioPDF() {
   const tipo = document.getElementById('relTipo')?.value || 'escala';
+  if (relModo === 'painel') { await exportRelatorioPainelPDF(); return; }
   if (tipo === 'escala') { await exportEscalaPDF(); return; }
   if (!window.jspdf) { toast('⚠️ Gerador de PDF indisponível.', true); return; }
   const rows = await relatorioLinhas(); if (!rows.length) { toast('⚠️ Não há registros para exportar.', true); return; }
