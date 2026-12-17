@@ -497,6 +497,29 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     .mail-item.on{background:#f0fdf4;border-left-color:#059669}
     .mail-leitura{padding:18px 22px;overflow-y:auto;max-height:calc(100vh - 170px);min-width:0}
     @media (max-width: 1023px){.mail-caixa{grid-template-columns:1fr}.mail-divisor{display:none}.mail-pastas{border-right:0;border-bottom:1px solid #e2e8f0}.mail-pastas-lista{flex-direction:row;flex-wrap:wrap}.mail-pastas-lista button{width:auto}.mail-lista{border-right:0;border-bottom:1px solid #e2e8f0}.mail-lista-itens{max-height:340px;min-height:0}.mail-leitura{max-height:none}}
+
+    /* Janelas de cadastro: cabeçalho e botões fixos, só o meio rola */
+    .modal-fixo{display:flex;flex-direction:column;max-height:calc(100vh - 2rem);max-height:calc(100dvh - 2rem);overflow:hidden;padding:0}
+    .mf-hd{padding:1.1rem 1.5rem .8rem;border-bottom:1px solid #e2e8f0;flex:0 0 auto}
+    .mf-bd{padding:1rem 1.5rem;overflow-y:auto;flex:1 1 auto;min-height:0}
+    .mf-ft{padding:.75rem 1.5rem;border-top:1px solid #e2e8f0;background:#fff;flex:0 0 auto;margin:0}
+    .mf-sec{font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#047857;margin-bottom:-4px}
+    .mf-chip{font-size:12px;font-weight:700;border:1px solid #e2e8f0;border-radius:999px;padding:5px 12px;background:#fff;color:#334155}
+    .mf-chip:hover{background:#f1f5f9}
+    .perm-grupo{margin-bottom:.8rem}.perm-grupo h4{margin:0 0 .4rem;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:#047857}
+    .perm-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.4rem}
+    .perm-item{display:flex;align-items:center;gap:.5rem;border:1px solid #e2e8f0;border-radius:9px;padding:.4rem .7rem;font-size:13px}
+    .perm-item.on{background:#f0fdf4;border-color:#a7f3d0}.perm-item.direito{background:#fffbeb;border-color:#fde68a}
+    .perm-item .nm{flex:1;font-weight:700;min-width:0}
+    .perm-item .ed{display:flex;align-items:center;gap:.3rem;font-size:11px;color:#475569;font-weight:600}
+    .perm-item .cons{font-size:11px;color:#94a3b8}
+    .perm-sub{grid-column:1/-1;border-left:4px solid #a7f3d0;background:#f0fdf4;border-radius:0 9px 9px 0;padding:.5rem .8rem;font-size:12px}
+    .perm-sub .perm-grade{margin-top:.35rem}
+    @media (max-width:640px){.perm-grade{grid-template-columns:1fr}}
+
+    /* Perfil Motorista: mantém a posição de antes das telas KM e Relatórios */
+    body.driver-mobile #screen-km, body.driver-mobile #screen-relatorios{margin:1rem -1rem -1rem}
+    @media (min-width:768px){body.driver-mobile #screen-km, body.driver-mobile #screen-relatorios{margin:1.5rem -1.5rem -1.5rem}}
 </style>
 </head>
 <body class="bg-slate-200 min-h-screen" data-page="app">
@@ -1546,10 +1569,9 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
                 <div id="listaPublicosValidacao" class="space-y-2"></div>
               </div>
               <div class="bg-white rounded-xl border shadow-sm p-5 lg:col-span-2">
-                <div class="flex flex-wrap justify-between gap-3 mb-4"><div><h3 class="font-semibold">Validadores pedagógicos</h3><p class="text-sm text-slate-500 mt-1">Vincule cada pessoa da Pedagogia aos setores em que ela tem prerrogativa para analisar.</p></div><button onclick="showScreen('usuarios')" class="px-3 py-2 border rounded-lg text-sm font-semibold text-emerald-700">+ Criar usuário validador</button></div>
+                <div class="flex flex-wrap justify-between gap-3 mb-4"><div><h3 class="font-semibold">Validadores pedagógicos</h3><p class="text-sm text-slate-500 mt-1">Vincule cada pessoa da Pedagogia aos setores em que ela tem prerrogativa para analisar.</p></div><button onclick="showScreen('usuarios')" class="px-3 py-2 border rounded-lg text-sm font-semibold text-emerald-700">Criar usuário validador</button></div>
                 <div id="listaValidadores" class="lista-travada grid md:grid-cols-2 gap-3"></div>
               </div>
-            </div>
             </div>
           </section>
 
@@ -1688,7 +1710,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <div class="bg-white rounded-xl border shadow-sm p-5">
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-semibold">Unidades</h3>
-                <button onclick="openUnidadeModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">+ Nova unidade</button>
+                <button onclick="openUnidadeModal()" class="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm"><i data-lucide="circle-plus" class="w-4 h-4 text-emerald-200"></i>Nova unidade</button>
               </div>
               <div class="flex flex-wrap items-end gap-3 mb-4">
                 <div>
@@ -1725,7 +1747,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <div class="bg-white rounded-xl border shadow-sm p-5">
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-semibold">Veículos</h3>
-                <button id="btnNovoVeiculo" onclick="openVehicleModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">+ Adicionar veículo</button>
+                <button id="btnNovoVeiculo" onclick="openVehicleModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">Adicionar veículo</button>
               </div>
               <div id="veiculosGrid" class="lista-travada grid grid-cols-1 md:grid-cols-3 gap-4"></div>
             </div>
@@ -1736,7 +1758,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <div class="bg-white rounded-xl border shadow-sm p-5">
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-semibold">Motoristas</h3>
-                <button id="btnNovoMotorista" onclick="openDriverModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">+ Adicionar motorista</button>
+                <button id="btnNovoMotorista" onclick="openDriverModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">Adicionar motorista</button>
               </div>
               <div class="mb-4 flex flex-wrap items-end gap-3">
                 <div class="w-full max-w-sm">
@@ -1797,7 +1819,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <div class="bg-white rounded-xl border shadow-sm p-5">
               <div class="flex items-center justify-between mb-4">
                 <h3 class="font-semibold">Cooperativas</h3>
-                <button id="btnNovaCooperativa" onclick="openCooperativaModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm">+ Nova cooperativa</button>
+                <button id="btnNovaCooperativa" onclick="openCooperativaModal()" class="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm"><i data-lucide="circle-plus" class="w-4 h-4 text-emerald-200"></i>Nova cooperativa</button>
               </div>
               <p class="text-sm text-slate-500 mb-4">Cadastre o e-mail de cada cooperativa aqui - é pra ele que vai o pedido de ATF ou de transporte PCD, de acordo com a cooperativa do motorista vinculado (ou escolhida na hora do envio, se ainda não tiver motorista).</p>
               <div class="overflow-x-auto">
@@ -1825,7 +1847,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
                   <h3 class="font-semibold">Usuários do sistema</h3>
                   <p id="usuariosDescricao" class="text-sm text-slate-500 mt-1">Crie o login (e-mail + senha) e defina o perfil (admin/escola/pedagogia/motorista) e, conforme o perfil, a unidade escolar, o motorista ou o setor pedagógico vinculado.</p>
                 </div>
-                <button id="usuariosBtnNovo" onclick="openCreateUserModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm whitespace-nowrap">+ Novo usuário</button>
+                <button id="usuariosBtnNovo" onclick="openCreateUserModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm whitespace-nowrap">Novo usuário</button>
               </div>
               <div id="createUserUnavailableNotice" class="hidden bg-amber-50 border border-amber-200 rounded-lg p-3 mb-4 text-xs text-amber-800">
                 ℹ️ Criar login novo pela tela depende de uma função de servidor (Edge Function) publicada no Supabase (veja <code>supabase/functions/admin-create-user</code> no pacote) — enquanto isso, você ainda pode editar quem já acessou o sistema pelo menos uma vez.
@@ -1858,7 +1880,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <div class="bg-white rounded-xl border shadow-sm p-5 max-w-4xl">
               <div class="flex items-start justify-between gap-4 mb-4">
                 <div><h3 class="font-semibold">Perfis administrativos</h3><p class="text-sm text-slate-500 mt-1">Defina as telas que cada área administrativa pode consultar ou editar. Os perfis existentes mantêm suas regras próprias.</p></div>
-                <button onclick="openAccessProfileModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm whitespace-nowrap">+ Novo perfil</button>
+                <button onclick="openAccessProfileModal()" class="px-3 py-2 bg-emerald-600 text-white rounded-lg text-sm whitespace-nowrap">Novo perfil</button>
               </div>
               <div id="accessProfilesList" class="space-y-3"></div>
               <div class="mt-6 border-t pt-5">
@@ -2098,16 +2120,15 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL NOVA UNIDADE -->
   <div id="unidadeModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
-      <h3 id="unidadeModalTitle" class="font-bold text-lg mb-4">🏫 Nova unidade</h3>
-      <div class="space-y-3">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-2xl">
+      <div class="mf-hd">
+      <h3 id="unidadeModalTitle" class="font-bold text-lg">🏫 Nova unidade</h3>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
         <div>
           <label class="block text-sm font-medium mb-1">Sigla</label>
           <input type="text" id="newUnidadeSigla" maxlength="20" class="w-full px-3 py-2 border rounded-lg text-sm uppercase" placeholder="Ex.: EMJB" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium mb-1">Nome</label>
-          <input type="text" id="newUnidadeNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
         <div>
           <label class="block text-sm font-medium mb-1">Tipo</label>
@@ -2116,7 +2137,11 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
             <option value="entidade">Entidade</option>
           </select>
         </div>
-        <div>
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium mb-1">Nome</label>
+          <input type="text" id="newUnidadeNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Endereço</label>
           <input type="text" id="newUnidadeEndereco" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
@@ -2125,15 +2150,16 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <input type="text" id="newUnidadeCidade" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="Ex: Nova Lima" />
         </div>
         <div>
-          <label class="block text-sm font-medium mb-1">E-mail</label>
-          <input type="email" id="newUnidadeEmail" class="w-full px-3 py-2 border rounded-lg text-sm" />
-        </div>
-        <div>
           <label class="block text-sm font-medium mb-1">Telefone</label>
           <input type="text" id="newUnidadeTelefone" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
+        <div class="sm:col-span-2">
+          <label class="block text-sm font-medium mb-1">E-mail</label>
+          <input type="email" id="newUnidadeEmail" class="w-full px-3 py-2 border rounded-lg text-sm" />
+        </div>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeUnidadeModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmSaveUnidade()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar</button>
       </div>
@@ -2142,9 +2168,12 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL VEÍCULO (novo/editar) -->
   <div id="vehicleModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
-      <h3 id="vehicleModalTitle" class="font-bold text-lg mb-4">🚌 Novo veículo</h3>
-      <div class="space-y-3">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-xl">
+      <div class="mf-hd">
+      <h3 id="vehicleModalTitle" class="font-bold text-lg">🚌 Novo veículo</h3>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
         <div>
           <label class="block text-sm font-medium mb-1">Placa</label>
           <input type="text" id="newVeiculoPlaca" class="w-full px-3 py-2 border rounded-lg text-sm" />
@@ -2166,7 +2195,8 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <select id="newVeiculoCooperativa" class="w-full px-3 py-2 border rounded-lg text-sm"><option value="">— nenhuma —</option></select>
         </div>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeVehicleModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmSaveVehicle()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar</button>
       </div>
@@ -2175,10 +2205,13 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL MOTORISTA (novo/editar) -->
   <div id="driverModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
-      <h3 id="driverModalTitle" class="font-bold text-lg mb-4">👤 Novo motorista</h3>
-      <div class="space-y-3">
-        <div>
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-2xl">
+      <div class="mf-hd">
+      <h3 id="driverModalTitle" class="font-bold text-lg">👤 Novo motorista</h3>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Nome</label>
           <input type="text" id="newMotoristaNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
@@ -2201,7 +2234,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           </select>
           <p class="text-xs text-slate-400 mt-1">Cadastre a cooperativa antes na tela "Cooperativas" (com o e-mail dela) se ainda não existir.</p>
         </div>
-        <div>
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Veículo (do motorista)</label>
           <select id="newMotoristaVeiculo" class="w-full px-3 py-2 border rounded-lg text-sm">
             <option value="">— nenhum —</option>
@@ -2209,7 +2242,8 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <p class="text-xs text-slate-400 mt-1">Cada motorista dirige sempre o próprio veículo.</p>
         </div>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeDriverModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmSaveDriver()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar</button>
       </div>
@@ -2218,10 +2252,13 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL COOPERATIVA (nova/editar) -->
   <div id="cooperativaModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
-      <h3 id="cooperativaModalTitle" class="font-bold text-lg mb-4">📨 Nova cooperativa</h3>
-      <div class="space-y-3">
-        <div>
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-xl">
+      <div class="mf-hd">
+      <h3 id="cooperativaModalTitle" class="font-bold text-lg">📨 Nova cooperativa</h3>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Nome</label>
           <input type="text" id="newCooperativaNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
@@ -2233,12 +2270,13 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <label class="block text-sm font-medium mb-1">Telefone</label>
           <input type="text" id="newCooperativaTelefone" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
-        <div class="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm">
+        <div class="sm:col-span-2 grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3 text-sm">
           <label class="flex items-center gap-2 font-medium"><input id="newCooperativaOperaAtf" type="checkbox" checked> Opera ATF</label>
           <label class="flex items-center gap-2 font-medium"><input id="newCooperativaOperaPcd" type="checkbox"> Opera transporte PCD</label>
         </div>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeCooperativaModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmSaveCooperativa()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar</button>
       </div>
@@ -2261,11 +2299,15 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL USUÁRIO (editar perfil) -->
   <div id="userModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-2xl">
+      <div class="mf-hd">
       <h3 class="font-bold text-lg mb-1">🔑 Editar usuário</h3>
-      <p class="text-xs text-slate-500 mb-4" id="userModalEmail"></p>
-      <div class="space-y-3">
-        <div>
+      <p class="text-xs text-slate-500" id="userModalEmail"></p>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="mf-sec sm:col-span-2">Acesso</div>
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Nome</label>
           <input type="text" id="newUserNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
@@ -2286,12 +2328,15 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <input type="tel" id="newUserTelefone" inputmode="tel" autocomplete="tel" placeholder="(31) 99999-9999" class="w-full px-3 py-2 border rounded-lg text-sm" />
           <p class="text-xs text-slate-400 mt-1">Exibido ao motorista como contato do solicitante.</p>
         </div>
-        <div id="userEscolaWrap">
+        <div id="userVinculoTitulo" class="mf-sec sm:col-span-2">Vínculo do perfil</div>
+        <div id="userEscolaWrap" class="sm:col-span-2 grid gap-3 sm:grid-cols-2">
+          <div>
           <label class="block text-sm font-medium mb-1">Unidade escolar</label>
           <select id="newUserSchoolId" class="w-full px-3 py-2 border rounded-lg text-sm">
             <option value="">— selecione —</option>
           </select>
-        <div id="newUserFuncaoWrap" class="mt-3">
+          </div>
+        <div id="newUserFuncaoWrap">
           <label class="block text-sm font-medium mb-1">Função na unidade</label>
           <select id="newUserFuncao" class="w-full px-3 py-2 border rounded-lg text-sm"><option value="direcao">Direção</option><option value="pedagogo">Pedagogo(a)</option></select>
           <p class="text-xs text-slate-400 mt-1">Pedagogo(a): mesmo acesso da escola; os menus podem ser ajustados em Perfis de acesso.</p>
@@ -2313,7 +2358,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <p class="text-xs text-slate-400 mt-1">Há um login externo por cooperativa.</p>
         </div>
       </div>
-      <div id="userSetorWrap" class="hidden">
+      <div id="userSetorWrap" class="hidden mt-3">
         <label class="block text-sm font-medium mb-1">Setor pedagógico</label>
         <select id="newUserSetorPedagogico" class="w-full px-3 py-2 border rounded-lg text-sm">
           <option value="">— selecione —</option>
@@ -2325,7 +2370,8 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <option value="administracao">Administração</option>
         </select>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeUserModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmSaveUser()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar</button>
       </div>
@@ -2334,11 +2380,15 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL CRIAR USUÁRIO (novo login) -->
   <div id="createUserModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-md w-full">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-2xl">
+      <div class="mf-hd">
       <h3 class="font-bold text-lg mb-1">🔑 Novo usuário</h3>
-      <p class="text-xs text-slate-500 mb-4">Cria o login (e-mail + senha) e já define o perfil, tudo de uma vez. Avise a pessoa da senha temporária por fora do sistema.</p>
-      <div class="space-y-3">
-        <div>
+      <p class="text-xs text-slate-500">Cria o login (e-mail + senha) e já define o perfil, tudo de uma vez. Avise a pessoa da senha temporária por fora do sistema.</p>
+      </div>
+      <div class="mf-bd">
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="mf-sec sm:col-span-2">Acesso</div>
+        <div class="sm:col-span-2">
           <label class="block text-sm font-medium mb-1">Nome</label>
           <input type="text" id="createUserNome" class="w-full px-3 py-2 border rounded-lg text-sm" />
         </div>
@@ -2367,12 +2417,15 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           <input type="tel" id="createUserTelefone" inputmode="tel" autocomplete="tel" placeholder="(31) 99999-9999" class="w-full px-3 py-2 border rounded-lg text-sm" />
           <p class="text-xs text-slate-400 mt-1">Exibido ao motorista como contato do solicitante.</p>
         </div>
-        <div id="createUserEscolaWrap">
+        <div id="createUserVinculoTitulo" class="mf-sec sm:col-span-2">Vínculo do perfil</div>
+        <div id="createUserEscolaWrap" class="sm:col-span-2 grid gap-3 sm:grid-cols-2">
+          <div>
           <label class="block text-sm font-medium mb-1">Unidade escolar</label>
           <select id="createUserSchoolId" class="w-full px-3 py-2 border rounded-lg text-sm">
             <option value="">— selecione —</option>
           </select>
-        <div id="createUserFuncaoWrap" class="mt-3">
+          </div>
+        <div id="createUserFuncaoWrap">
           <label class="block text-sm font-medium mb-1">Função na unidade</label>
           <select id="createUserFuncao" class="w-full px-3 py-2 border rounded-lg text-sm"><option value="direcao">Direção</option><option value="pedagogo">Pedagogo(a)</option></select>
           <p class="text-xs text-slate-400 mt-1">Pedagogo(a): mesmo acesso da escola; os menus podem ser ajustados em Perfis de acesso.</p>
@@ -2405,7 +2458,8 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
           </select>
         </div>
       </div>
-      <div class="flex justify-end gap-2 mt-4">
+      </div>
+      <div class="mf-ft flex justify-end gap-2">
         <button onclick="closeCreateUserModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="confirmCreateUser()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Criar usuário</button>
       </div>
@@ -2414,13 +2468,18 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
 
   <!-- MODAL PERFIL ADMINISTRATIVO -->
   <div id="accessProfileModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-lg w-full">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-4xl">
+      <div class="mf-hd">
       <h3 id="accessProfileModalTitle" class="font-bold text-lg mb-1">Novo perfil administrativo</h3>
-      <p class="text-xs text-slate-500 mb-4">As permissões abaixo valem apenas para usuários administrativos criados com este perfil.</p>
-      <label class="block text-sm font-medium mb-1">Nome do perfil</label>
-      <input id="accessProfileName" maxlength="80" class="w-full px-3 py-2 border rounded-lg text-sm mb-4" placeholder="Ex.: Agente do transporte" />
-      <div id="accessPermissionsEditor" class="space-y-2"></div>
-      <div class="flex justify-end gap-2 mt-5">
+      <p class="text-xs text-slate-500">As permissões abaixo valem apenas para usuários administrativos criados com este perfil.</p>
+      <div class="mt-3 flex flex-wrap items-end gap-3"><div class="min-w-0 flex-1" style="max-width:340px"><label class="block text-sm font-medium mb-1">Nome do perfil</label>
+      <input id="accessProfileName" maxlength="80" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="Ex.: Agente do transporte" /></div>
+      <div class="ml-auto flex gap-2"><button type="button" data-iconified="1" onclick="marcarPermissoesModal('accessPermissionsEditor', true)" class="mf-chip">Marcar todas</button><button type="button" data-iconified="1" onclick="marcarPermissoesModal('accessPermissionsEditor', false)" class="mf-chip">Limpar</button></div></div>
+      </div>
+      <div class="mf-bd">
+      <div id="accessPermissionsEditor"></div>
+      </div>
+      <div class="mf-ft flex items-center justify-end gap-2"><small id="accessPermissionsContagem" class="mr-auto text-xs text-slate-500"></small>
         <button onclick="closeAccessProfileModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button>
         <button onclick="saveAccessProfile()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar perfil</button>
       </div>
@@ -2428,11 +2487,16 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
   </div>
 
   <div id="roleProfileModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-    <div class="bg-white rounded-2xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto">
+    <div class="modal-fixo bg-white rounded-2xl w-full max-w-3xl">
+      <div class="mf-hd">
       <h3 id="roleProfileModalTitle" class="font-bold text-lg mb-1">Editar perfil</h3>
-      <p class="text-xs text-slate-500 mb-4">Esta configuração só desativa menus que já pertencem ao perfil; ela não concede acessos novos.</p>
-      <div id="roleProfilePermissionsEditor" class="space-y-2"></div>
-      <div class="flex justify-end gap-2 mt-5"><button onclick="closeRoleProfileModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button><button onclick="saveRoleProfilePermissions()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar menus</button></div>
+      <p class="text-xs text-slate-500">Esta configuração só desativa menus que já pertencem ao perfil; ela não concede acessos novos.</p>
+      <div class="mt-2 flex justify-end gap-2"><button type="button" data-iconified="1" onclick="marcarPermissoesModal('roleProfilePermissionsEditor', true)" class="mf-chip">Marcar todas</button><button type="button" data-iconified="1" onclick="marcarPermissoesModal('roleProfilePermissionsEditor', false)" class="mf-chip">Limpar</button></div>
+      </div>
+      <div class="mf-bd">
+      <div id="roleProfilePermissionsEditor"></div>
+      </div>
+      <div class="mf-ft flex justify-end gap-2"><button onclick="closeRoleProfileModal()" class="px-4 py-2 bg-slate-100 rounded-lg text-sm">Cancelar</button><button onclick="saveRoleProfilePermissions()" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">Salvar menus</button></div>
     </div>
   </div>
 
@@ -2752,7 +2816,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     </div>
   </div>
 
-  <script src="app.js?v=emails-ajustavel-20261217-002"></script>
+  <script src="app.js?v=cadastros-janelas-20261217-004"></script>
   <script>
     /* Ponte de compatibilidade: garante as ações críticas da Agenda Mestra
        quando o navegador ainda usa uma cópia anterior de app.js. */

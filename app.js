@@ -2115,6 +2115,7 @@ function onUserRoleChange() {
   document.getElementById('userSetorWrap').classList.toggle('hidden', role !== 'pedagogia');
   document.getElementById('userAccessProfileWrap').classList.add('hidden');
   document.getElementById('userCooperativaWrap').classList.toggle('hidden', role !== 'agente_externo');
+  document.getElementById('userVinculoTitulo')?.classList.toggle('hidden', !['escola', 'motorista', 'pedagogia', 'agente_externo'].includes(role));
 }
 
 function closeUserModal() { document.getElementById('userModal').classList.add('hidden'); editUserId = null; }
@@ -2185,6 +2186,7 @@ function onCreateUserRoleChange() {
   document.getElementById('createUserSetorWrap').classList.toggle('hidden', role !== 'pedagogia');
   document.getElementById('createUserAccessProfileWrap').classList.add('hidden');
   document.getElementById('createUserCooperativaWrap').classList.toggle('hidden', role !== 'agente_externo');
+  document.getElementById('createUserVinculoTitulo')?.classList.toggle('hidden', !['escola', 'motorista', 'pedagogia', 'agente_externo'].includes(role));
 }
 
 async function confirmCreateUser() {
@@ -2303,11 +2305,28 @@ function openRoleProfileModal(role) {
   document.getElementById('roleProfileModalTitle').textContent = `Menus do perfil ${role === 'escola_pedagogo' ? 'Escola · Pedagogo(a)' : ROLE_LABELS[role]}`;
   const relSub = (RELATORIOS_POR_PERFIL[role] || []).map((tipo) => {
     const row = rolePermRow(role, `rel:${tipo}`);
-    return `<label class="block text-xs leading-7"><input type="checkbox" data-native-role-rel="${tipo}" ${row ? (row.can_view ? 'checked' : '') : 'checked'}> ${RELATORIO_LABELS[tipo]}</label>`;
+    return `<label class="flex items-center gap-2 text-xs"><input type="checkbox" data-native-role-rel="${tipo}" ${row ? (row.can_view ? 'checked' : '') : 'checked'}> ${RELATORIO_LABELS[tipo]}</label>`;
   }).join('');
-  const relBox = relSub ? `<div class="-mt-1 mb-2 ml-7 rounded-r-lg border-l-4 border-emerald-200 bg-emerald-50 px-3 py-2"><p class="text-[11px] text-slate-500">Relatórios liberados (somente dados do próprio perfil):</p>${relSub}</div>` : '';
-  document.getElementById('roleProfilePermissionsEditor').innerHTML = nativeRoleMenus(role).map((item) => `<label class="flex items-center gap-3 rounded-lg border p-3 text-sm"><input type="checkbox" data-native-role-menu="${item.key}" ${nativeRoleMenuEnabled(role, item.key) ? 'checked' : ''}> <span>${item.label}</span></label>${item.key === 'relatorios' ? relBox : ''}`).join('');
+  const relBox = relSub ? `<div class="perm-sub"><b>Relatórios liberados</b> (somente dados do próprio perfil):<div class="perm-grade">${relSub}</div></div>` : '';
+  document.getElementById('roleProfilePermissionsEditor').innerHTML = `<div class="perm-grade">${nativeRoleMenus(role).map((item) => `<label class="perm-item ${nativeRoleMenuEnabled(role, item.key) ? 'on' : ''}"><input type="checkbox" data-native-role-menu="${item.key}" ${nativeRoleMenuEnabled(role, item.key) ? 'checked' : ''} onchange="atualizarItensPermissao('roleProfilePermissionsEditor')"> <span class="nm">${item.label}</span></label>`).join('')}${relBox}</div>`;
   document.getElementById('roleProfileModal').classList.remove('hidden');
+}
+// "Marcar todas" liga só a visualização; "Limpar" desliga visualização e edição.
+function marcarPermissoesModal(editorId, ligar) {
+  const box = document.getElementById(editorId); if (!box) return;
+  box.querySelectorAll('[data-access-view], [data-native-role-menu]').forEach((i) => {
+    if (ligar && ACCESS_SCREEN_CATALOG.find((x) => x.key === i.dataset.accessView)?.direito) return; // direitos não entram no "Marcar todas"
+    i.checked = ligar;
+  });
+  if (!ligar) box.querySelectorAll('[data-access-edit]').forEach((i) => { i.checked = false; });
+  atualizarItensPermissao(editorId);
+}
+function atualizarItensPermissao(editorId) {
+  const box = document.getElementById(editorId); if (!box) return;
+  const vistas = [...box.querySelectorAll('[data-access-view], [data-native-role-menu]')];
+  vistas.forEach((i) => i.closest('.perm-item')?.classList.toggle('on', i.checked));
+  const cont = document.getElementById('accessPermissionsContagem');
+  if (cont && editorId === 'accessPermissionsEditor') { const n = vistas.filter((i) => i.checked && !ACCESS_SCREEN_CATALOG.find((x) => x.key === i.dataset.accessView)?.direito).length; cont.textContent = `${n} tela(s) liberada(s)`; }
 }
 function closeRoleProfileModal() { document.getElementById('roleProfileModal').classList.add('hidden'); editNativeRole = null; }
 async function saveRoleProfilePermissions() {
@@ -2331,10 +2350,21 @@ function openAccessProfileModal(id = null) {
   const ehCoModal = profile?.name === CO_ADMIN_NAME;
   document.getElementById('accessProfileName').readOnly = ehCoModal;
   const existing = accessProfilePermissions.filter((p) => p.access_profile_id === id);
-  document.getElementById('accessPermissionsEditor').innerHTML = ACCESS_SCREEN_CATALOG.filter((screen) => !screen.coAdminOnly || ehCoModal).map((screen) => {
-    const permission = existing.find((p) => p.screen_key === screen.key);
-    return `<div class="border rounded-lg p-3 flex items-center gap-3"><label class="flex items-center gap-2 flex-1 text-sm font-medium"><input type="checkbox" data-access-view="${screen.key}" ${permission?.can_view ? 'checked' : ''}> ${screen.label}</label>${screen.editable ? `<label class="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" data-access-edit="${screen.key}" ${permission?.can_edit ? 'checked' : ''}> Pode editar</label>` : '<span class="text-xs text-slate-400">Consulta</span>'}</div>`;
+  // Telas agrupadas como no menu (2 colunas) + bloco "Direitos".
+  const telas = ACCESS_SCREEN_CATALOG.filter((screen) => !screen.coAdminOnly || ehCoModal);
+  const grupoDe = (screen) => (screen.direito ? 'Direitos' : MENU_GRUPOS.find((g) => g.telas.includes(screen.key))?.label || 'Principal');
+  const grupos = ['Principal', ...MENU_GRUPOS.map((g) => g.label), 'Direitos'];
+  document.getElementById('accessPermissionsEditor').innerHTML = grupos.map((g) => {
+    const itens = telas.filter((screen) => grupoDe(screen) === g);
+    if (!itens.length) return '';
+    return `<div class="perm-grupo"><h4>${escapeHtml(g)}</h4><div class="perm-grade">${itens.map((screen) => {
+      const permission = existing.find((p) => p.screen_key === screen.key);
+      const lado = screen.direito ? '<span class="cons">Direito</span>'
+        : screen.editable ? `<label class="ed"><input type="checkbox" data-access-edit="${screen.key}" ${permission?.can_edit ? 'checked' : ''}> editar</label>` : '<span class="cons">Consulta</span>';
+      return `<div class="perm-item ${permission?.can_view ? 'on' : ''} ${screen.direito ? 'direito' : ''}"><label class="flex min-w-0 flex-1 items-center gap-2"><input type="checkbox" data-access-view="${screen.key}" ${permission?.can_view ? 'checked' : ''} onchange="atualizarItensPermissao('accessPermissionsEditor')"><span class="nm">${escapeHtml(screen.label.replace(/ \(direito\)$/, ''))}</span></label>${lado}</div>`;
+    }).join('')}</div></div>`;
   }).join('');
+  atualizarItensPermissao('accessPermissionsEditor');
   document.getElementById('accessProfileModal').classList.remove('hidden');
 }
 function closeAccessProfileModal() { document.getElementById('accessProfileModal').classList.add('hidden'); editAccessProfileId = null; }
@@ -5218,7 +5248,9 @@ function renderAgenda() {
         exigePcd ? `<div class="text-xs">PCD: ${a.pcd_cooperativa_enviado_em ? dt(a.pcd_cooperativa_enviado_em) : '—'}</div>` : '',
       ].filter(Boolean).join('') || '—';
       const parecerDataValidador = `<div class="text-xs text-slate-500">${a.doc_parecer_em ? new Date(a.doc_parecer_em).toLocaleDateString('pt-BR') : ''}</div><div class="text-xs text-slate-500">${validatorFullName(a.doc_parecer_por) || ''}</div>`;
-      const validacaoPedagogicaCell = a.doc_status === 'aceito'
+      const validacaoPedagogicaCell = propostaDispensada(a)
+        ? `<div class="text-xs font-semibold text-amber-700">Dispensado</div>${parecerDataValidador}`
+        : a.doc_status === 'aceito'
         ? `<div class="text-xs font-semibold text-emerald-700">Aprovado</div>${parecerDataValidador}`
         : a.doc_status === 'rejeitado'
           ? `<div class="text-xs font-semibold text-red-700">Reprovado</div>${parecerDataValidador}`
