@@ -2,6 +2,8 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://drive.google.com https://*.googleusercontent.com; media-src 'self' blob: https:; connect-src 'self' https://rjuzhscynuleypaewgak.supabase.co wss://rjuzhscynuleypaewgak.supabase.co https://gvtgtdhfciqegnjqcqlf.supabase.co https://script.google.com https://script.googleusercontent.com https://www.googleapis.com https://drive.google.com https://drive.usercontent.google.com https://*.googleusercontent.com; frame-src https://drive.google.com https://docs.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'; upgrade-insecure-requests" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#059669" />
   <title>Bora Lá - Excursões</title>
@@ -11,14 +13,14 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/png" sizes="512x512" href="assets/favicon-512.png" />
   <link rel="apple-touch-icon" href="assets/favicon-512.png" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8"></script>
+  <script src="assets/vendor/supabase-2.49.8.js"></script>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://unpkg.com/lucide@0.468.0"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <script src="assets/vendor/lucide-0.468.0.min.js"></script>
+  <script src="assets/vendor/jspdf-4.2.1.umd.min.js"></script>
+  <script src="assets/vendor/jspdf-autotable-5.0.9.min.js"></script>
+  <script src="assets/vendor/chart-4.4.4.umd.js"></script>
+  <script src="assets/vendor/xlsx-js-style-1.2.0.bundle.js"></script>
+  <script src="assets/vendor/exceljs-4.4.0.min.js"></script>
   <style>
     /* Trava o scroll horizontal da página inteira - sem isso, no celular, um toque e
        arrasto na tela conseguia "puxar" a lateral (que antes ficava sempre no fluxo
@@ -2398,7 +2400,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
         </div>
         <div>
           <label class="block text-sm font-medium mb-1">Senha temporária</label>
-          <input type="text" id="createUserSenha" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="Mín. 6 caracteres" />
+          <input type="text" id="createUserSenha" class="w-full px-3 py-2 border rounded-lg text-sm" placeholder="Mín. 8 caracteres" autocomplete="new-password" />
         </div>
         <div>
           <label class="block text-sm font-medium mb-1">Perfil</label>
@@ -2816,7 +2818,7 @@ body:not(.driver-mobile) #topNav .top-nav-link, body:not(.driver-mobile) #topNav
     </div>
   </div>
 
-  <script src="app.js?v=cadastros-janelas-20261217-004"></script>
+  <script src="app.js?v=seguranca-20261218-001"></script>
   <script>
     /* Ponte de compatibilidade: garante as ações críticas da Agenda Mestra
        quando o navegador ainda usa uma cópia anterior de app.js. */

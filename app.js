@@ -275,6 +275,16 @@ function fmtDate(d) {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
+// Segurança: só endereços https (bloqueia javascript:, data: etc. vindos de dados gravados).
+function urlSegura(u) {
+  const t = String(u || '').trim();
+  return /^https:\/\/[^\s"'<>]+$/i.test(t) ? t : '';
+}
+// Pré-visualização embutida: só Google Drive/Docs.
+function urlDriveSegura(u) {
+  const t = urlSegura(u);
+  return /^https:\/\/(drive|docs)\.google\.com\//i.test(t) ? t : '';
+}
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
@@ -777,7 +787,7 @@ async function loadUserProfile() {
     // Conta bloqueada pelo admin na tela Usuários - encerra a sessão do Supabase também,
     // não só o estado local, senão a pessoa continuaria "logada de verdade" só sem UI.
     await sb.auth.signOut();
-    const err = new Error('Sua conta foi bloqueada pelo administrador. Procure o administrador do sistema.');
+    const err = new Error('Sua conta está bloqueada ou aguardando liberação do administrador. Procure o administrador do sistema.');
     err.blocked = true;
     throw err;
   }
@@ -2026,16 +2036,16 @@ function renderUsuarios() {
     .sort((a, b) => (a.email || '').localeCompare(b.email || ''))
     .map((p) => {
       let vinculo = '—';
-      if (p.role === 'escola') vinculo = (schoolName(p.school_id) || '<span class="text-amber-600">sem unidade definida</span>') + (p.funcao_unidade ? ` <span class="ml-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${p.funcao_unidade === 'pedagogo' ? 'bg-violet-100 text-violet-800' : 'bg-blue-100 text-blue-800'}">${FUNCAO_UNIDADE_LABELS[p.funcao_unidade] || ''}</span>` : '');
+      if (p.role === 'escola') vinculo = (schoolName(p.school_id) ? escapeHtml(schoolName(p.school_id)) : '<span class="text-amber-600">sem unidade definida</span>') + (p.funcao_unidade ? ` <span class="ml-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${p.funcao_unidade === 'pedagogo' ? 'bg-violet-100 text-violet-800' : 'bg-blue-100 text-blue-800'}">${FUNCAO_UNIDADE_LABELS[p.funcao_unidade] || ''}</span>` : '');
       else if (p.role === 'motorista') {
         const d = drivers.find((x) => x.id === p.driver_id);
-        vinculo = d ? d.name : '<span class="text-amber-600">sem motorista vinculado</span>';
+        vinculo = d ? escapeHtml(d.name) : '<span class="text-amber-600">sem motorista vinculado</span>';
       } else if (p.role === 'pedagogia') {
         vinculo = SETOR_PEDAGOGICO_LABELS[p.setor_pedagogico] || '<span class="text-amber-600">sem setor definido</span>';
       } else if (p.role === 'operacional') {
-        vinculo = accessProfiles.find((x) => x.id === p.access_profile_id)?.name || '<span class="text-amber-600">sem perfil definido</span>';
+        vinculo = escapeHtml(accessProfiles.find((x) => x.id === p.access_profile_id)?.name || '') || '<span class="text-amber-600">sem perfil definido</span>';
       } else if (p.role === 'agente_externo') {
-        vinculo = cooperativaById(p.cooperativa_id)?.name || '<span class="text-amber-600">sem cooperativa definida</span>';
+        vinculo = escapeHtml(cooperativaById(p.cooperativa_id)?.name || '') || '<span class="text-amber-600">sem cooperativa definida</span>';
       }
       const statusBadge = p.active === false
         ? '<span class="bg-slate-100 text-slate-500 px-2 py-1 rounded text-xs font-medium">Bloqueado</span>'
@@ -2045,9 +2055,9 @@ function renderUsuarios() {
         : `<button onclick="toggleUserActive('${p.id}')" class="ml-2 text-xs text-red-600 hover:text-red-800">Bloquear</button>`;
       return `
     <tr class="hover:bg-slate-50">
-      <td class="px-4 py-3 text-sm font-medium">${p.full_name || '-'}</td>
-      <td class="px-4 py-3 text-sm">${p.email}</td>
-      <td class="px-4 py-3 text-sm">${p.role === 'motorista' ? '—' : (p.phone || '—')}</td>
+      <td class="px-4 py-3 text-sm font-medium">${escapeHtml(p.full_name || '-')}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(p.email)}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(p.role === 'motorista' ? '—' : (p.phone || '—'))}</td>
       <td class="px-4 py-3 text-sm">${p.role === 'operacional' ? escapeHtml(accessProfiles.find((x) => x.id === p.access_profile_id)?.name || 'Administrativo') : (ROLE_LABELS[p.role] || p.role)}</td>
       <td class="px-4 py-3 text-sm">${vinculo}</td>
       <td class="px-4 py-3 text-sm whitespace-nowrap">${somenteSenha ? `${statusBadge}<button onclick="sendPasswordResetForUser('${p.id}')" class="ml-2 text-xs font-semibold text-blue-600 hover:text-blue-800">🔑 Redefinir senha</button>` : `${statusBadge}<button onclick="openUserModal('${p.id}')" class="ml-2 text-xs text-emerald-600 hover:text-emerald-800">Editar</button><button onclick="sendPasswordResetForUser('${p.id}')" class="ml-2 text-xs text-blue-600 hover:text-blue-800">Redefinir senha</button>${toggleBtn}`}</td>
@@ -2091,12 +2101,12 @@ function openUserModal(id) {
   fillAccessProfileSelect('newUserAccessProfileId', p.access_profile_id || '');
 
   const schoolSel = document.getElementById('newUserSchoolId');
-  schoolSel.innerHTML = '<option value="">— selecione —</option>' + schools.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
+  schoolSel.innerHTML = '<option value="">— selecione —</option>' + schools.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
   schoolSel.value = p.school_id || '';
   document.getElementById('newUserFuncao').value = p.funcao_unidade || 'direcao';
 
   const driverSel = document.getElementById('newUserDriverId');
-  driverSel.innerHTML = '<option value="">— selecione —</option>' + drivers.map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+  driverSel.innerHTML = '<option value="">— selecione —</option>' + drivers.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
   driverSel.value = p.driver_id || '';
 
   const setorSel = document.getElementById('newUserSetorPedagogico');
@@ -2164,9 +2174,9 @@ function openCreateUserModal() {
   fillRoleSelect('createUserRole', 'escola');
 
   const schoolSel = document.getElementById('createUserSchoolId');
-  schoolSel.innerHTML = '<option value="">— selecione —</option>' + schools.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
+  schoolSel.innerHTML = '<option value="">— selecione —</option>' + schools.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
   const driverSel = document.getElementById('createUserDriverId');
-  driverSel.innerHTML = '<option value="">— selecione —</option>' + drivers.map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+  driverSel.innerHTML = '<option value="">— selecione —</option>' + drivers.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
   document.getElementById('createUserSetorPedagogico').value = '';
   document.getElementById('createUserFuncao').value = 'direcao';
   fillAccessProfileSelect('createUserAccessProfileId');
@@ -2207,7 +2217,7 @@ async function confirmCreateUser() {
   const cooperativa_id = role === 'agente_externo' ? (document.getElementById('createUserCooperativaId').value || null) : null;
 
   if (!email || !password) { toast('⚠️ Informe e-mail e senha.', true); return; }
-  if (password.length < 6) { toast('⚠️ A senha precisa ter pelo menos 6 caracteres.', true); return; }
+  if (password.length < 8) { toast('⚠️ A senha precisa ter pelo menos 8 caracteres.', true); return; }
   if (role === 'escola' && !school_id) { toast('⚠️ Selecione a unidade escolar deste usuário.', true); return; }
   if (role === 'motorista' && !driver_id) { toast('⚠️ Selecione o motorista vinculado a este usuário.', true); return; }
   if (role === 'pedagogia' && !setor_pedagogico) { toast('⚠️ Selecione o setor pedagógico deste usuário.', true); return; }
@@ -2797,7 +2807,7 @@ ${appSettings.remetente_nome || 'Bora Lá - Excursões'}`;
 function buildRequesterRejectedEmailHtml(trip) {
   const data = trip.trip_date ? new Date(trip.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-';
   const motivo = escapeHtml(trip.listagem_parecer_comentario || 'Verifique a listagem e corrija os dados solicitados.');
-  return `<div style="max-width:720px;font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;font-size:14px"><table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse"><tr><td style="width:46px;padding:0 10px 8px 0;vertical-align:middle"><img src="${escapeHtml(notificacaoViagensFaviconUrl())}" width="42" height="42" alt="Bora Lá" style="display:block;width:42px;height:42px;border:0"></td><td style="padding:0 0 8px;vertical-align:middle"><div style="font-size:18px;font-weight:700">Bora Lá | Correção de listagem</div><div style="font-size:11px;color:#475569">SEMED Nova Lima</div></td></tr></table><div style="height:2px;background:#16a34a;margin:3px 0 16px"></div><p>${saudacaoEmailBrasilia()}</p><p>A listagem de passageiros da viagem de <strong>${escapeHtml(data)}</strong> para <strong>${escapeHtml(trip.destination || '-')}</strong> foi devolvida para correção.</p><p style="border-left:4px solid #f59e0b;background:#fffbeb;color:#78350f;margin:16px 0;padding:11px 13px"><strong>Motivo:</strong><br>${motivo}</p><p>Corrija a listagem e envie novamente pelo menu Validações.</p><p style="margin-top:18px">Bora Lá - Excursões / Semed Nova Lima</p></div>`;
+  return `<div style="max-width:720px;font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;font-size:14px"><table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse"><tr><td style="width:46px;padding:0 10px 8px 0;vertical-align:middle"><img src="${escapeHtml(notificacaoViagensFaviconUrl())}" width="42" height="42" alt="Bora Lá" style="display:block;width:42px;height:42px;border:0"></td><td style="padding:0 0 8px;vertical-align:middle"><div style="font-size:18px;font-weight:700">Bora Lá | Correção de listagem</div><div style="font-size:11px;color:#475569">SEMED Nova Lima</div></td></tr></table><div style="height:2px;background:#16a34a;margin:3px 0 16px"></div><p>${saudacaoEmailBrasilia()}</p><p>A listagem de passageiros da viagem de <strong>${escapeHtml(data)}</strong> para <strong>${escapeHtml(trip.destination || '-')}</strong> foi devolvida para correção.</p><p style="border-left:4px solid #f59e0b;background:#fffbeb;color:#78350f;margin:16px 0;padding:11px 13px"><strong>Motivo:</strong><br>${escapeHtml(motivo)}</p><p>Corrija a listagem e envie novamente pelo menu Validações.</p><p style="margin-top:18px">Bora Lá - Excursões / Semed Nova Lima</p></div>`;
 }
 
 function showScreen(name, el) {
@@ -3147,7 +3157,7 @@ function renderFinanceLista() {
     if (trip) dados.push(['Passageiros', totalPassengers(trip)]);
     if (trip?.requester_name) dados.push(['Solicitante', trip.requester_name]);
     const linhas = (f.items || []).map((i) => `<tr><td>${escapeHtml(i.description || 'Item')}</td><td class="n">${escapeHtml(String(i.quantity ?? ''))}</td><td class="n">${finBRL(i.value)}</td></tr>`).join('');
-    const doc = f.document_drive_url ? `<a href="${escapeHtml(f.document_drive_url)}" target="_blank" rel="noopener" class="inline-block rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">📎 Abrir ${escapeHtml(f.document_filename || 'documento')}</a>` : f.document_filename ? `<p class="text-xs text-slate-500">📎 ${escapeHtml(f.document_filename)}</p>` : '';
+    const doc = urlSegura(f.document_drive_url) ? `<a href="${escapeHtml(urlSegura(f.document_drive_url))}" target="_blank" rel="noopener" class="inline-block rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">📎 Abrir ${escapeHtml(f.document_filename || 'documento')}</a>` : f.document_filename ? `<p class="text-xs text-slate-500">📎 ${escapeHtml(f.document_filename)}</p>` : '';
     const decidido = ['deferido', 'indeferido'].includes(f.status);
     const acoes = currentUser?.role === 'financeiro'
       ? `<div class="flex gap-2"><button onclick="decideFinanceRequest('${f.id}','deferido')" class="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-bold text-white">Deferir</button><button onclick="decideFinanceRequest('${f.id}','indeferido')" class="flex-1 rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-bold text-red-700">Indeferir</button></div>`
@@ -3282,7 +3292,7 @@ function openKmModal(id) {
   motoristaWrap.classList.toggle('hidden', !kmModalIsAdmin);
   if (kmModalIsAdmin) {
     const sel = document.getElementById('kmMotoristaId');
-    sel.innerHTML = drivers.map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+    sel.innerHTML = drivers.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
     sel.value = log ? log.driver_id : (drivers[0] ? drivers[0].id : '');
     document.getElementById('kmModalInfo').textContent = '';
   } else {
@@ -3379,9 +3389,9 @@ function openKmAdminScreen() {
   const motoristaSel = document.getElementById('kmAdminFiltroMotorista');
   const agentesDaCoop = currentUser?.role === 'agente_externo';
   const meusMotoristas = agentesDaCoop ? drivers.filter((d) => driverBelongsToCooperativa(d, currentUser.cooperativaId)) : drivers;
-  if (motoristaSel) motoristaSel.innerHTML = '<option value="">Todos</option>' + meusMotoristas.map((d) => `<option value="${d.id}">${d.name}</option>`).join('');
+  if (motoristaSel) motoristaSel.innerHTML = '<option value="">Todos</option>' + meusMotoristas.map((d) => `<option value="${d.id}">${escapeHtml(d.name)}</option>`).join('');
   const coopSel = document.getElementById('kmAdminFiltroCooperativa');
-  if (coopSel) { coopSel.innerHTML = '<option value="">Todas</option>' + (agentesDaCoop ? cooperativas.filter((c) => c.id === currentUser.cooperativaId) : cooperativas).map((c) => `<option value="${c.id}">${c.name}</option>`).join(''); if (agentesDaCoop) coopSel.value = currentUser.cooperativaId || ''; coopSel.disabled = agentesDaCoop; }
+  if (coopSel) { coopSel.innerHTML = '<option value="">Todas</option>' + (agentesDaCoop ? cooperativas.filter((c) => c.id === currentUser.cooperativaId) : cooperativas).map((c) => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join(''); if (agentesDaCoop) coopSel.value = currentUser.cooperativaId || ''; coopSel.disabled = agentesDaCoop; }
   document.getElementById('btnNovoKmAdmin')?.classList.toggle('hidden', agentesDaCoop);
   renderKmAdmin();
 }
@@ -3497,7 +3507,7 @@ function renderKmAdmin() {
       return `
       <tr class="hover:bg-slate-50">
         <td class="px-4 py-3 text-sm">${new Date(k.log_date + 'T00:00').toLocaleDateString('pt-BR')}</td>
-        <td class="px-4 py-3 text-sm">${d ? d.name : '—'}</td>
+        <td class="px-4 py-3 text-sm">${escapeHtml(d ? d.name : '—')}</td>
         <td class="px-4 py-3 text-sm">${d ? cooperativaName(d) : '—'}</td>
         <td class="px-4 py-3 text-sm">${k.odometer_start ?? '—'}</td>
         <td class="px-4 py-3 text-sm">${k.odometer_end ?? '—'}</td>
@@ -3703,7 +3713,7 @@ function populateCooperativaSelect(selectId, selectedId) {
   if (!sel) return;
   const visiveis = cooperativas.filter((c) => c.active !== false || c.id === selectedId);
   sel.innerHTML = '<option value="">— nenhuma —</option>'
-    + visiveis.map((c) => `<option value="${c.id}" ${selectedId === c.id ? 'selected' : ''}>${c.name}${c.active === false ? ' (bloqueada)' : ''}${c.email ? '' : ' (sem e-mail)'}</option>`).join('');
+    + visiveis.map((c) => `<option value="${c.id}" ${selectedId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}${c.active === false ? ' (bloqueada)' : ''}${c.email ? '' : ' (sem e-mail)'}</option>`).join('');
 }
 
 function driverLabel(driverId) {
@@ -3715,7 +3725,7 @@ function driverLabel(driverId) {
 
 function driversLabelHtml(ids) {
   if (!ids || ids.length === 0) return '<span class="text-slate-400">—</span>';
-  return ids.map((id) => `<div>${driverLabel(id)}</div>`).join('');
+  return ids.map((id) => `<div>${escapeHtml(driverLabel(id))}</div>`).join('');
 }
 
 function totalCapacity(ids) {
@@ -3978,7 +3988,7 @@ async function renderAtfPcdCoop() {
     const borda = g === 'ok' ? 'border-l-emerald-500' : g === 'recusada' ? 'border-l-red-500' : (pcdCard ? 'border-l-blue-500' : 'border-l-amber-500');
     let listaBtns = `<button onclick="verListagemCoop('${a.id}','${tipo}')" class="${btn}">👁 Ver ${pcdCard ? 'lista PCD' : 'listagem'}</button>`;
     if (pcdCard || qtd) listaBtns += `<button onclick="exportCoopList('${a.id}','${tipo}','pdf')" class="${btn}">⬇ PDF</button><button onclick="exportCoopList('${a.id}','${tipo}','excel')" class="${btn}">⬇ Excel</button>`;
-    if (!pcdCard) listaBtns += (arquivos[a.id] || []).filter((f) => f.drive_url).map((f) => { const placa = f.driver_id ? ` (${escapeHtml(lvPlaca(f.driver_id))})` : ''; return `<a href="${escapeHtml(f.drive_url)}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700" title="${escapeHtml(f.filename || '')}">🔗 Abrir arquivo${placa}</a><a href="${escapeHtml(linkDownload(f))}" target="_blank" rel="noopener" class="${btn}">⬇ Baixar${placa}</a>`; }).join('');
+    if (!pcdCard) listaBtns += (arquivos[a.id] || []).filter((f) => urlSegura(f.drive_url)).map((f) => { const placa = f.driver_id ? ` (${escapeHtml(lvPlaca(f.driver_id))})` : ''; return `<a href="${escapeHtml(urlSegura(f.drive_url))}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700" title="${escapeHtml(f.filename || '')}">🔗 Abrir arquivo${placa}</a><a href="${escapeHtml(linkDownload(f))}" target="_blank" rel="noopener" class="${btn}">⬇ Baixar${placa}</a>`; }).join('');
     const acoes = g !== 'pendente' ? '' : (pcdCard
       ? `<div class="mt-3 grid gap-2 md:grid-cols-2"><input id="pcdVeiculo-${a.id}" placeholder="Veículo (opcional)" class="border rounded-lg px-3 py-2 text-sm"><input id="pcdMotorista-${a.id}" placeholder="Motorista (opcional)" class="border rounded-lg px-3 py-2 text-sm"></div><div class="mt-3 flex flex-wrap gap-2"><button onclick="confirmarPcdCoop('${a.id}')" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white">Confirmar atendimento</button>${dicaHtml('coop_pcd')}<button onclick="rejeitarPcdCoop('${a.id}')" class="rounded-lg border border-red-200 px-3 py-2 text-sm font-bold text-red-700">Recusar</button></div>`
       : `<div class="mt-3 flex flex-wrap gap-2"><button onclick="aceitarAtfCoop('${a.id}')" class="rounded-lg bg-amber-500 px-3 py-2 text-sm font-bold text-white">Aprovar e emitir ATF</button>${dicaHtml('coop_atf')}<button onclick="rejeitarAtfCoop('${a.id}')" class="rounded-lg border border-red-200 px-3 py-2 text-sm font-bold text-red-700">Reprovar</button></div>`);
@@ -4078,7 +4088,7 @@ async function renderPendenciasCoop() {
       listaBtns = `<button onclick="exportCoopList('${a.id}','${tipo}','pdf')" class="${btn}">⬇ PDF</button><button onclick="exportCoopList('${a.id}','${tipo}','excel')" class="${btn}">⬇ Excel</button>`;
     }
     if (!pcdCard && (arquivos[a.id] || []).length) {
-      listaBtns += (arquivos[a.id] || []).filter((f) => f.drive_url).map((f) => { const placa = f.driver_id ? ` (${escapeHtml(lvPlaca(f.driver_id))})` : ''; return `<a href="${escapeHtml(f.drive_url)}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700" title="${escapeHtml(f.filename || '')}">🔗 Abrir listagem${placa}</a><a href="${escapeHtml(linkDownload(f))}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700">⬇ Baixar${placa}</a>`; }).join('');
+      listaBtns += (arquivos[a.id] || []).filter((f) => urlSegura(f.drive_url)).map((f) => { const placa = f.driver_id ? ` (${escapeHtml(lvPlaca(f.driver_id))})` : ''; return `<a href="${escapeHtml(urlSegura(f.drive_url))}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700" title="${escapeHtml(f.filename || '')}">🔗 Abrir listagem${placa}</a><a href="${escapeHtml(linkDownload(f))}" target="_blank" rel="noopener" class="${btn} border-blue-200 text-blue-700">⬇ Baixar${placa}</a>`; }).join('');
     }
     const acoes = pcdCard
       ? `<div class="mt-3 grid gap-2 md:grid-cols-2"><input id="pcdVeiculo-${a.id}" placeholder="Veículo (opcional)" class="border rounded-lg px-3 py-2 text-sm"><input id="pcdMotorista-${a.id}" placeholder="Motorista (opcional)" class="border rounded-lg px-3 py-2 text-sm"></div><div class="mt-3 flex flex-wrap gap-2"><button onclick="confirmarPcdCoop('${a.id}')" class="rounded-lg bg-blue-600 px-3 py-2 text-sm font-bold text-white">Confirmar atendimento</button>${dicaHtml('coop_pcd')}<button onclick="rejeitarPcdCoop('${a.id}')" class="rounded-lg border border-red-200 px-3 py-2 text-sm font-bold text-red-700">Recusar</button></div>`
@@ -4330,7 +4340,7 @@ function populateDashUnidadeFilter() {
   if (!sel) return;
   const atual = sel.value;
   sel.innerHTML = '<option value="">Todas</option>'
-    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${s.name}</option>`).join('')
+    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')
     + '<option value="__OUTROS__">Entidade / Outro</option>';
   sel.value = atual;
 }
@@ -4685,8 +4695,8 @@ function renderDashboard() {
           <span class="text-base font-bold text-emerald-800">${new Date(a.trip_date + 'T00:00').getDate()}</span>
         </div>
         <div class="min-w-0">
-          <div class="truncate font-medium text-slate-800">${a.destination}</div>
-          <div class="text-xs text-slate-500">${schoolName(a.school_id)} • ${hhmm(a.departure_time)} • ${a.students_count} passageiros</div>
+          <div class="truncate font-medium text-slate-800">${escapeHtml(a.destination)}</div>
+          <div class="text-xs text-slate-500">${escapeHtml(schoolName(a.school_id))} • ${hhmm(a.departure_time)} • ${a.students_count} passageiros</div>
         </div>
       </div>
       <span style="${SITUACAO_COLORS[a.situacao] || ''}" class="shrink-0 px-2 py-1 rounded text-xs font-medium">${SITUACAO_LABELS[a.situacao] || a.situacao}</span>
@@ -4717,7 +4727,7 @@ function populateAgendaUnidadeFilter() {
   if (!sel) return;
   const atual = sel.value;
   sel.innerHTML = '<option value="">Todas</option>'
-    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${s.name}</option>`).join('')
+    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')
     + '<option value="__OUTROS__">Entidade / Outro</option>';
   sel.value = atual;
 }
@@ -5055,9 +5065,9 @@ function renderAgenda() {
       } else if (a.status === 'in_transit' && a.situacao !== 'cancelada' && (isAgendaEditor || (role === 'motorista' && (a.driver_ids || []).includes(currentUser.driverId)))) {
         acoes = `<button onclick="completeTrip('${a.id}')" class="text-slate-700 hover:text-slate-900 text-xs font-medium">Concluir viagem</button>`;
       } else if (a.status === 'rejected' && a.rejection_reason) {
-        acoes = `<span class="text-xs text-red-500" title="${a.rejection_reason}">Motivo ⓘ</span>`;
+        acoes = `<span class="text-xs text-red-500" title="${escapeHtml(a.rejection_reason)}">Motivo ⓘ</span>`;
       } else if (a.situacao === 'cancelada' && a.cancel_reason) {
-        acoes = role === 'motorista' ? '<span class="text-slate-300 text-xs">—</span>' : `<span class="text-xs text-orange-500" title="${a.cancel_reason}">Cancelada ⓘ</span>`;
+        acoes = role === 'motorista' ? '<span class="text-slate-300 text-xs">—</span>' : `<span class="text-xs text-orange-500" title="${escapeHtml(a.cancel_reason)}">Cancelada ⓘ</span>`;
       }
       if (isAgendaEditor && (a.situacao === 'cancelada' || a.admin_decision === 'reprovada' || a.status === 'rejected')) {
         const reativar = `<button onclick="reactivateExcursion('${a.id}')" class="ml-2 rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-200">↻ Reativar</button>`;
@@ -5247,7 +5257,7 @@ function renderAgenda() {
             : `<div class="text-xs">ATF: ${a.atf_cooperativa_enviado_em ? dt(a.atf_cooperativa_enviado_em) : '—'}</div>`) : '',
         exigePcd ? `<div class="text-xs">PCD: ${a.pcd_cooperativa_enviado_em ? dt(a.pcd_cooperativa_enviado_em) : '—'}</div>` : '',
       ].filter(Boolean).join('') || '—';
-      const parecerDataValidador = `<div class="text-xs text-slate-500">${a.doc_parecer_em ? new Date(a.doc_parecer_em).toLocaleDateString('pt-BR') : ''}</div><div class="text-xs text-slate-500">${validatorFullName(a.doc_parecer_por) || ''}</div>`;
+      const parecerDataValidador = `<div class="text-xs text-slate-500">${a.doc_parecer_em ? new Date(a.doc_parecer_em).toLocaleDateString('pt-BR') : ''}</div><div class="text-xs text-slate-500">${escapeHtml(validatorFullName(a.doc_parecer_por) || '')}</div>`;
       const validacaoPedagogicaCell = propostaDispensada(a)
         ? `<div class="text-xs font-semibold text-amber-700">Dispensado</div>${parecerDataValidador}`
         : a.doc_status === 'aceito'
@@ -5274,10 +5284,10 @@ function renderAgenda() {
       const enderecoDestinoTxt = !destinoEhUnidadeLogada ? comCidade(a.destination_address, a.city) : (a.destination_address || a.city);
       const enderecoOrigemTabela = ocultarEnderecoDaOrigem
         ? ''
-        : `<div class="text-xs text-slate-500">${enderecoOrigemTxt || '-'}</div>`;
+        : `<div class="text-xs text-slate-500">${escapeHtml(enderecoOrigemTxt || '-')}</div>`;
       const enderecoOrigemCard = ocultarEnderecoDaOrigem
         ? ''
-        : `<div class="text-xs text-slate-500">${enderecoOrigemTxt || '-'}</div>`;
+        : `<div class="text-xs text-slate-500">${escapeHtml(enderecoOrigemTxt || '-')}</div>`;
       // Escola: viagem reprovada mostra o motivo nas Ações.
       if (role === 'escola' && a.situacao === 'reprovada') {
         acoes = `<span class="text-xs font-medium text-red-700 whitespace-normal">Motivo: ${escapeHtml(a.rejection_reason || a.admin_decision_reason || 'não informado')}</span>`;
@@ -5307,12 +5317,12 @@ function renderAgenda() {
       <td class="px-4 py-3 text-sm">${hhmm(a.departure_time)}</td>
       <td class="px-4 py-3 text-sm">${hhmm(a.return_time)}</td>
       <td class="px-4 py-3 text-sm">
-        <div>${originName(a)}</div>
+        <div>${escapeHtml(originName(a))}</div>
         ${enderecoOrigemTabela}
       </td>
       <td class="px-4 py-3 text-sm">
-        <div>${a.destination}</div>
-        <div class="text-xs text-slate-500">${enderecoDestinoTxt || '-'}</div>
+        <div>${escapeHtml(a.destination)}</div>
+        <div class="text-xs text-slate-500">${escapeHtml(enderecoDestinoTxt || '-')}</div>
       </td>
       <td class="px-4 py-3 text-sm">
         <div class="font-medium">${totalPax} total</div>
@@ -5320,7 +5330,7 @@ function renderAgenda() {
       </td>
       <td class="px-4 py-3 text-xs text-slate-500">
         <div>${a.created_at ? new Date(a.created_at).toLocaleDateString('pt-BR') : '-'}</div>
-        <div>${a.requester_name || '-'}</div>
+        <div>${escapeHtml(a.requester_name || '-')}</div>
       </td>
       <td class="px-4 py-3 text-xs text-slate-500">${validacaoPedagogicaCell}</td>
       <td class="px-4 py-3">${atfCell}${dataAtfReg ? `<span class="ag-dt">desde ${dataAtfReg}</span>` : ''}</td>
@@ -5358,13 +5368,13 @@ function renderAgenda() {
         ${canceladaHojeMotorista ? `<div class="rounded-md border-l-4 border-red-600 bg-red-50 px-3 py-2 text-xs leading-5 text-red-800"><strong>Cancelada pela unidade.</strong>${a.cancelled_at ? ` ${new Date(a.cancelled_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : ''}<br>Motivo: ${escapeHtml(a.cancel_reason || 'Não informado.')}</div>` : ''}
         <div>
           <div class="text-slate-500 text-xs">Origem</div>
-          <div class="font-medium">${originName(a)}</div>
+          <div class="font-medium">${escapeHtml(originName(a))}</div>
           ${enderecoOrigemCard}
         </div>
         <div>
           <div class="text-slate-500 text-xs">Destino</div>
-          <div class="font-medium">${a.destination}</div>
-          <div class="text-xs text-slate-500">${enderecoDestinoTxt || '-'}</div>
+          <div class="font-medium">${escapeHtml(a.destination)}</div>
+          <div class="text-xs text-slate-500">${escapeHtml(enderecoDestinoTxt || '-')}</div>
         </div>
         <div class="flex items-center justify-between gap-2">
           <span class="text-slate-500 text-xs">Passageiros</span>
@@ -5501,11 +5511,11 @@ function renderAgendaPorDataItem(a, agendaGeral = false) {
   return `
     <div class="driver-trip-card px-4 py-4 flex items-center justify-between gap-3 ${canceladaHoje ? 'border-l-4 border-red-600 bg-red-50/40' : 'bg-white'} rounded-xl mb-3" data-horario="${a.departure_time || ''}">
       <div>
-        <div class="font-medium text-sm">${originName(a)} → ${a.destination}</div>
+        <div class="font-medium text-sm">${escapeHtml(originName(a))} → ${escapeHtml(a.destination)}</div>
         <div class="font-bold text-sm text-slate-700">${horaComH(a.departure_time)} → ${horaComH(a.return_time)} <span class="font-normal text-xs text-slate-500">• ${totalPax} passageiros SEMED</span></div>
         ${canceladaHoje ? `<div class="mt-2 rounded-md border-l-4 border-red-600 bg-red-50 px-2 py-1.5 text-xs text-red-800"><strong>VIAGEM CANCELADA</strong>${a.cancelled_at ? ` às ${new Date(a.cancelled_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}<br>Motivo: ${escapeHtml(a.cancel_reason || 'Não informado.')}</div>` : ''}
-        <div class="text-xs text-slate-500 mt-1">${originAddress(a) || '-'}</div>
-        <div class="text-xs text-slate-500 mt-1">${a.destination_address || a.city || '-'}</div>
+        <div class="text-xs text-slate-500 mt-1">${escapeHtml(originAddress(a) || '-')}</div>
+        <div class="text-xs text-slate-500 mt-1">${escapeHtml(a.destination_address || a.city || '-')}</div>
         ${agendaGeral ? `<div class="text-xs text-slate-700 mt-2"><span class="text-slate-400">Motorista(s) escalado(s):</span> ${driversLabelHtml(a.driver_ids)}</div>` : ''}
         ${minhaViagem ? `<div class="mt-2 inline-flex rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">Número de viagens: ${String(numeroViagens).padStart(2, '0')}</div>` : ''}
         ${currentUser?.role === 'motorista' ? `<div class="text-xs text-slate-600 mt-1">Solicitante: ${escapeHtml(a.requester_name || schoolName(a.school_id) || '-')}${requesterContact(a) ? ` • ${escapeHtml(requesterContact(a))}` : ''}</div>` : ''}
@@ -5900,7 +5910,7 @@ function renderCarroSolicitacoes() {
     <td class="${td}" style="max-width:200px;overflow-wrap:break-word">${escapeHtml(s.origem || '')} → ${escapeHtml(s.destino || '')}</td>
     <td class="${td}" style="max-width:200px;overflow-wrap:break-word">${escapeHtml(s.justificativa || '')}</td>
     <td class="${td}">${carroStatusBadge(s.status)} ${s.tipo_viagem === 'Motoboy' ? '<span class="mc-badge mc-motoboy">🏍️ Motoboy</span>' : ''} ${x.editado ? '<span class="mc-badge mc-editado">Editado</span>' : ''}</td>
-    <td class="${td}" style="max-width:170px;overflow-wrap:break-word">${carroCondutorTexto(s)}</td>
+    <td class="${td}" style="max-width:170px;overflow-wrap:break-word">${escapeHtml(carroCondutorTexto(s))}</td>
     <td class="${td}" style="max-width:150px"><div class="flex flex-wrap gap-1">${x.botoes}</div>${x.motivo ? `<div class="text-[11px] text-slate-400 mt-1 italic">${escapeHtml(x.motivo)}</div>` : ''}</td>
   </tr>`; };
   const card = (s) => { const x = carroLinha(s); return `<div class="rounded-xl border border-l-4 bg-white p-3 shadow-sm ${s.tipo_viagem === 'Motoboy' ? 'border-l-orange-500' : 'border-l-blue-500'}">
@@ -5909,7 +5919,7 @@ function renderCarroSolicitacoes() {
     <p class="mt-2 text-sm"><span class="text-xs text-slate-400">Origem</span><br>${escapeHtml(s.origem || '—')}</p>
     <p class="mt-1 text-sm"><span class="text-xs text-slate-400">Destino</span><br>${escapeHtml(s.destino || '—')}</p>
     ${s.justificativa ? `<p class="mt-1 text-sm italic text-slate-600">${escapeHtml(s.justificativa)}</p>` : ''}
-    <p class="mt-1 text-xs text-slate-600">🚗 ${carroCondutorTexto(s)}</p>
+    <p class="mt-1 text-xs text-slate-600">🚗 ${escapeHtml(carroCondutorTexto(s))}</p>
     ${x.botoes ? `<div class="mt-3 flex gap-2">${x.botoes}</div>` : ''}${x.motivo ? `<p class="mt-1 text-xs italic text-slate-400">${escapeHtml(x.motivo)}</p>` : ''}
   </div>`; };
   const sepTabela = '<tr><td colspan="8" class="py-2 px-3"><hr class="border-slate-200"><p class="text-[11px] text-slate-400 mt-1">Agendas passadas</p></td></tr>';
@@ -6192,7 +6202,7 @@ async function updateAtf(id, value) {
   const semValidacaoLista = document.getElementById('dashboardSemValidacaoLista');
   if (semValidacaoBox) semValidacaoBox.classList.toggle('hidden', currentUser?.role !== 'pedagogia');
   if (semValidacaoLista && currentUser?.role === 'pedagogia') {
-    semValidacaoLista.innerHTML = semValidacao.slice(0, 6).map((a) => `<button onclick="openValidacaoModal('${a.id}')" class="text-left bg-white/70 hover:bg-white rounded-lg px-3 py-2 text-sm"><strong>${originName(a)}</strong> → ${a.destination}<span class="text-slate-500"> • ${a.trip_date ? new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-'}</span></button>`).join('') || '<p class="text-sm text-amber-800">Nenhuma validação pendente.</p>';
+    semValidacaoLista.innerHTML = semValidacao.slice(0, 6).map((a) => `<button onclick="openValidacaoModal('${a.id}')" class="text-left bg-white/70 hover:bg-white rounded-lg px-3 py-2 text-sm"><strong>${escapeHtml(originName(a))}</strong> → ${escapeHtml(a.destination)}<span class="text-slate-500"> • ${a.trip_date ? new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-'}</span></button>`).join('') || '<p class="text-sm text-amber-800">Nenhuma validação pendente.</p>';
   }
 
   const dashboardValidacoes = document.getElementById('dashboardValidacoes');
@@ -6200,7 +6210,7 @@ async function updateAtf(id, value) {
   const listaValidadas = document.getElementById('dashboardValidadasLista');
   const mostraRelacao = ['admin', 'pedagogia'].includes(currentUser?.role);
   if (dashboardValidacoes) dashboardValidacoes.classList.toggle('hidden', !mostraRelacao);
-  const renderLinhaValidacao = (a) => `<button onclick="${a.status === 'pending' && currentUser?.role === 'pedagogia' ? `openValidacaoModal('${a.id}')` : `showScreen('agenda')`}" class="w-full text-left rounded-lg bg-white/75 hover:bg-white px-3 py-2 text-sm"><strong>${originName(a)}</strong> → ${a.destination}<span class="block text-xs text-slate-500">${a.trip_date ? new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-'} • ${publicoAlvoLabel(a.validation_target_id || a.publico_alvo)}</span></button>`;
+  const renderLinhaValidacao = (a) => `<button onclick="${a.status === 'pending' && currentUser?.role === 'pedagogia' ? `openValidacaoModal('${a.id}')` : `showScreen('agenda')`}" class="w-full text-left rounded-lg bg-white/75 hover:bg-white px-3 py-2 text-sm"><strong>${escapeHtml(originName(a))}</strong> → ${escapeHtml(a.destination)}<span class="block text-xs text-slate-500">${a.trip_date ? new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-'} • ${escapeHtml(publicoAlvoLabel(a.validation_target_id || a.publico_alvo))}</span></button>`;
   if (mostraRelacao && listaAValidar && listaValidadas) {
     const aValidar = currentUser?.role === 'pedagogia' ? filaPedagogia(visible.filter(aguardaParecerPedagogico)) : visible.filter(aguardaParecerPedagogico);
     const validadas = visible.filter((a) => a.status !== 'pending' || ['aceito','correcoes','rejeitado'].includes(a.doc_status));
@@ -6897,7 +6907,7 @@ function populateValidacaoOrigemFilter() {
   if (!sel) return;
   const atual = sel.value;
   sel.innerHTML = '<option value="">Todas as origens</option>'
-    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${s.name}</option>`).join('')
+    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')
     + '<option value="__OUTROS__">Entidade / Outro</option>';
   sel.value = atual;
 }
@@ -6938,7 +6948,7 @@ function populateValidacaoDestinoEscolaFilter() {
   if (!sel) return;
   const atual = sel.value;
   const destinos = [...new Set(getVisibleAgenda().filter((a) => a.school_id === currentUser.schoolId).map((a) => String(a.destination || '').trim()).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'pt-BR'));
-  sel.innerHTML = '<option value="">Todos os destinos</option>' + destinos.map((d) => `<option value="${String(d).replace(/\"/g,'&quot;')}">${d}</option>`).join('');
+  sel.innerHTML = '<option value="">Todos os destinos</option>' + destinos.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
   sel.value = destinos.includes(atual) ? atual : '';
 }
 
@@ -7014,26 +7024,26 @@ function renderValidacoesEscola() {
       const btnLabel = a.doc_status === 'correcoes' ? '📎 Reenviar' : a.doc_status === 'rejeitado' ? '📎 Enviar nova proposta' : a.doc_status === 'solicitada' ? '📎 Enviar proposta' : '📎 Anexar';
       // Sempre mostra o nome completo de quem deu o parecer (não só o comentário) - fica
       // claro pra escola quem exatamente aprovou/pediu correção/rejeitou.
-      const parecerPorTxt = a.doc_parecer_por ? ` <span class="text-slate-500">— ${validatorFullName(a.doc_parecer_por)}</span>` : '';
-      const aprovadoDataValidador = `${a.doc_parecer_em ? `<div class="text-xs text-slate-500">${new Date(a.doc_parecer_em).toLocaleDateString('pt-BR')}</div>` : ''}${a.doc_parecer_por ? `<div class="text-xs text-slate-500">${validatorFullName(a.doc_parecer_por)}</div>` : ''}`;
+      const parecerPorTxt = a.doc_parecer_por ? ` <span class="text-slate-500">— ${escapeHtml(validatorFullName(a.doc_parecer_por))}</span>` : '';
+      const aprovadoDataValidador = `${a.doc_parecer_em ? `<div class="text-xs text-slate-500">${new Date(a.doc_parecer_em).toLocaleDateString('pt-BR')}</div>` : ''}${a.doc_parecer_por ? `<div class="text-xs text-slate-500">${escapeHtml(validatorFullName(a.doc_parecer_por))}</div>` : ''}`;
       // Viagem futura com validação pedagógica aprovada pode ser cancelada pela unidade,
       // mesmo sem motorista atribuído ou decisão do Admin.
       const podeCancelarValidada = a.doc_status === 'aceito' && !foraPrazoCancelamento(a)
         && !['cancelada', 'reprovada'].includes(a.situacao) && !['rejected', 'completed', 'in_transit'].includes(a.status);
       let parecerCell = '<span class="text-xs text-slate-400">—</span>';
       if ((a.doc_status === 'correcoes' || a.doc_status === 'solicitada') && a.doc_parecer_comentario) {
-        parecerCell = `<span class="text-xs text-amber-700">✏️ ${a.doc_parecer_comentario}${parecerPorTxt}</span>`;
+        parecerCell = `<span class="text-xs text-amber-700">✏️ ${escapeHtml(a.doc_parecer_comentario)}${parecerPorTxt}</span>`;
       } else if (a.doc_status === 'rejeitado' && a.doc_parecer_comentario) {
-        parecerCell = `<span class="text-xs text-red-700">🚫 Proposta rejeitada: ${a.doc_parecer_comentario}${parecerPorTxt}</span>${dicaHtml('proposta_rejeitada')}<div class="text-[11px] text-slate-500">Envie uma nova proposta para continuar.</div>`;
+        parecerCell = `<span class="text-xs text-red-700">🚫 Proposta rejeitada: ${escapeHtml(a.doc_parecer_comentario)}${parecerPorTxt}</span>${dicaHtml('proposta_rejeitada')}<div class="text-[11px] text-slate-500">Envie uma nova proposta para continuar.</div>`;
       } else if (a.doc_status === 'aceito') {
         parecerCell = `<div class="text-xs text-emerald-700">✅ Aprovado</div>${aprovadoDataValidador}`;
       }
       return `
     <tr class="hover:bg-slate-50${passada ? ' text-slate-400 opacity-70' : ''}">
       <td class="px-4 py-3 text-sm">${new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR')}</td>
-      <td class="px-4 py-3 text-sm">${originName(a)}${origemEhMinha(a) ? '' : `<div class="text-xs text-slate-500">${originAddress(a) || '-'}<div class="text-xs text-slate-400">${originCity(a) || ''}</div></div>`}</td>
-      <td class="px-4 py-3 text-sm">${a.destination}${destinoEhMinha(a) ? '' : `<div class="text-xs text-slate-500">${a.destination_address || a.city || '-'}</div>`}</td>
-      <td class="px-4 py-3 text-sm">${publicoAlvoLabel(a.validation_target_id || a.publico_alvo)}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(originName(a))}${origemEhMinha(a) ? '' : `<div class="text-xs text-slate-500">${escapeHtml(originAddress(a) || '-')}<div class="text-xs text-slate-400">${escapeHtml(originCity(a) || '')}</div></div>`}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(a.destination)}${destinoEhMinha(a) ? '' : `<div class="text-xs text-slate-500">${escapeHtml(a.destination_address || a.city || '-')}</div>`}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(publicoAlvoLabel(a.validation_target_id || a.publico_alvo))}</td>
       <td class="px-4 py-3 text-sm">
         <span style="${DOC_STATUS_COLORS[a.doc_status] || ''}" class="px-2 py-1 rounded text-xs font-medium">${DOC_STATUS_LABELS[a.doc_status] || a.doc_status}</span>
         ${a.doc_filename ? `<div class="text-xs text-slate-400 mt-1">${a.doc_filename}</div>` : ''}
@@ -7130,11 +7140,11 @@ function renderValidacoesPedagogia() {
       return `
     <tr data-val-id="${a.id}" onclick="selecionarLinhaValidacao('${a.id}')" class="hover:bg-slate-50${validacaoLinhaSelecionada === a.id ? ' agenda-linha-sel' : ''}">
       <td class="px-4 py-3 text-sm">${new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR')}${seloSerieHtml(a)}</td>
-      <td class="px-4 py-3 text-sm">${originName(a)}${origemEhUnidade(a) ? '' : `<div class="text-xs text-slate-500">${originAddress(a) || '-'}</div>`}</td>
-      <td class="px-4 py-3 text-sm">${a.destination}${destinoEhUnidade(a) ? '' : `<div class="text-xs text-slate-500">${a.destination_address || a.city || '-'}</div>`}</td>
-      <td class="px-4 py-3 text-sm">${publicoAlvoLabel(a.validation_target_id || a.publico_alvo)}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(originName(a))}${origemEhUnidade(a) ? '' : `<div class="text-xs text-slate-500">${escapeHtml(originAddress(a) || '-')}</div>`}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(a.destination)}${destinoEhUnidade(a) ? '' : `<div class="text-xs text-slate-500">${escapeHtml(a.destination_address || a.city || '-')}</div>`}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(publicoAlvoLabel(a.validation_target_id || a.publico_alvo))}</td>
       <td class="px-4 py-3 text-sm">${totalPax}</td>
-      <td class="px-4 py-3 text-sm">${validationSectors.find((s) => s.id === a.validation_sector_id)?.name || SETOR_PEDAGOGICO_LABELS[a.setor_pedagogico_atual] || '-'}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(validationSectors.find((s) => s.id === a.validation_sector_id)?.name || SETOR_PEDAGOGICO_LABELS[a.setor_pedagogico_atual] || '-')}</td>
       <td class="px-4 py-3 text-sm"><span style="${DOC_STATUS_COLORS[a.doc_status] || ''}" class="px-2 py-1 rounded text-xs font-medium">${DOC_STATUS_LABELS[a.doc_status] || a.doc_status}</span></td>
       <td class="px-4 py-3 text-sm"><button onclick="openValidacaoModal('${a.id}'${analisadasFiltro ? ', true' : ''})" class="text-xs text-emerald-600 hover:text-emerald-800">📋 ${podeEditarValidacao && !analisadasFiltro ? 'Analisar' : 'Consultar'}</button></td>
     </tr>`;
@@ -7313,10 +7323,13 @@ async function enviarArquivoDrive(driveUrl, { excursionId, filename, mimeType, b
     try {
       const meta = await putBinarioDrive(inicio.uploadUrl, blob, mimeType, onProgress);
       if (!meta?.id) throw new Error('O Google Drive não devolveu o arquivo enviado.');
-      // Arquivo anterior para a lixeira, em segundo plano (não atrasa o envio).
-      if (replaceFileId) postAppsScript(driveUrl, { action: 'finalizar', excursionId, fileId: meta.id, replaceFileId, accessToken }).catch(() => {});
+      // O script confere o arquivo enviado (formato real e tamanho) e só então põe o
+      // arquivo anterior desta excursão na lixeira. Arquivo recusado não é gravado.
+      const fim = await postAppsScript(driveUrl, { action: 'finalizar', excursionId, fileId: meta.id, replaceFileId, accessToken }).catch(() => null);
+      if (fim && fim.ok === false) { const recusa = new Error(fim.error || 'Arquivo recusado.'); recusa.recusado = true; throw recusa; }
       return { ok: true, fileId: meta.id, url: `https://drive.google.com/file/d/${meta.id}/preview` };
     } catch (err) {
+      if (err?.recusado) throw err;
       console.warn('Envio direto ao Drive falhou; usando o envio pelo script:', err);
     }
   }
@@ -7431,24 +7444,25 @@ function openValidacaoModal(id, somenteLeituraForcada = false) {
   // lotação/ATF do veículo regular escalado pela Secretaria.
   const totalPax = (trip.students_count || 0) + (trip.companions_count || 0);
   document.getElementById('validacaoInfo').innerHTML = `
-    <div><strong>Origem:</strong> ${originName(trip)}</div>
-    <div><strong>Endereço da origem:</strong> ${originAddress(trip) || '-'}</div>
-    <div><strong>Destino:</strong> ${trip.destination} (${trip.city || '-'})</div>
+    <div><strong>Origem:</strong> ${escapeHtml(originName(trip))}</div>
+    <div><strong>Endereço da origem:</strong> ${escapeHtml(originAddress(trip) || '-')}</div>
+    <div><strong>Destino:</strong> ${escapeHtml(trip.destination)} (${escapeHtml(trip.city || '-')})</div>
     <div><strong>Data:</strong> ${new Date(trip.trip_date + 'T00:00').toLocaleDateString('pt-BR')}</div>
     <div><strong>Pessoas:</strong> ${totalPax}</div>
-    <div><strong>Público-alvo:</strong> ${publicoAlvoLabel(trip.validation_target_id || trip.publico_alvo)}</div>
-    <div><strong>Setor atual:</strong> ${validationSectors.find((s) => s.id === trip.validation_sector_id)?.name || SETOR_PEDAGOGICO_LABELS[trip.setor_pedagogico_atual] || '-'}</div>
-    ${trip.doc_parecer_por ? `<div class="col-span-2"><strong>Última análise por:</strong> ${validatorFullName(trip.doc_parecer_por)}${trip.doc_parecer_em ? ' em ' + new Date(trip.doc_parecer_em).toLocaleDateString('pt-BR') : ''}</div>` : ''}
+    <div><strong>Público-alvo:</strong> ${escapeHtml(publicoAlvoLabel(trip.validation_target_id || trip.publico_alvo))}</div>
+    <div><strong>Setor atual:</strong> ${escapeHtml(validationSectors.find((s) => s.id === trip.validation_sector_id)?.name || SETOR_PEDAGOGICO_LABELS[trip.setor_pedagogico_atual] || '-')}</div>
+    ${trip.doc_parecer_por ? `<div class="col-span-2"><strong>Última análise por:</strong> ${escapeHtml(validatorFullName(trip.doc_parecer_por))}${trip.doc_parecer_em ? ' em ' + new Date(trip.doc_parecer_em).toLocaleDateString('pt-BR') : ''}</div>` : ''}
   `;
   const preview = document.getElementById('validacaoDocPreview');
   // P9: link para abrir em nova aba (a pré-visualização embutida falha sem login Google).
   const docLink = document.getElementById('validacaoDocLink');
   if (docLink) {
-    docLink.classList.toggle('hidden', !trip.doc_drive_url);
-    docLink.href = trip.doc_drive_url ? String(trip.doc_drive_url).replace(/\/preview(\?.*)?$/, '/view') : '#';
+    const docUrlSegura = urlSegura(trip.doc_drive_url);
+    docLink.classList.toggle('hidden', !docUrlSegura);
+    docLink.href = docUrlSegura ? docUrlSegura.replace(/\/preview(\?.*)?$/, '/view') : '#';
   }
-  if (trip.doc_drive_url) {
-    preview.innerHTML = `<iframe src="${escapeHtml(String(trip.doc_drive_url).replace(/\/view(\?.*)?$/, '/preview'))}" style="width:100%;height:62vh;min-height:520px;border:0"></iframe>`;
+  if (urlDriveSegura(trip.doc_drive_url)) {
+    preview.innerHTML = `<iframe referrerpolicy="no-referrer" src="${escapeHtml(urlDriveSegura(trip.doc_drive_url).replace(/\/view(\?.*)?$/, '/preview'))}" style="width:100%;height:62vh;min-height:520px;border:0"></iframe>`;
   } else if (trip.doc_filename) {
     preview.innerHTML = `<div class="p-4 text-sm text-slate-500">📄 ${trip.doc_filename}<br/><span class="text-xs">Google Drive não configurado ainda - documento registrado só localmente, sem pré-visualização.</span></div>`;
   } else {
@@ -7702,7 +7716,7 @@ function renderPassengerRows() {
   document.getElementById('passengerRows').innerHTML = passengerRows.map((p, i) => `
     <div class="flex gap-2 items-center">
       <span class="text-xs text-slate-400 w-5 text-right">${i + 1}.</span>
-      <input type="text" value="${p.nome}" placeholder="Nome do passageiro" oninput="updatePassengerField(${i}, 'nome', this.value)" class="flex-1 px-2 py-1.5 border rounded text-sm" />
+      <input type="text" value="${escapeHtml(p.nome)}" placeholder="Nome do passageiro" oninput="updatePassengerField(${i}, 'nome', this.value)" class="flex-1 px-2 py-1.5 border rounded text-sm" />
       <select onchange="updatePassengerField(${i}, 'tipo_documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm"><option value="cpf" ${(p.tipo_documento||'cpf')==='cpf'?'selected':''}>CPF</option><option value="rg" ${(p.tipo_documento||'')==='rg'?'selected':''}>RG</option><option value="certidao_nascimento" ${(p.tipo_documento||'')==='certidao_nascimento'?'selected':''}>Certidão de nascimento</option></select><input type="text" value="${p.documento || ''}" placeholder="Número do documento" oninput="updatePassengerField(${i}, 'documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm" />
       <button onclick="removePassengerRow(${i})" class="text-slate-400 hover:text-red-600 text-sm px-1">✕</button>
     </div>`).join('');
@@ -8024,9 +8038,9 @@ function renderListagemVeiculoModal() {
 
   let statusHtml = `<span style="${LISTAGEM_STATUS_COLORS[status] || ''}" class="px-2 py-1 rounded text-xs font-medium">${LISTAGEM_STATUS_LABELS[status] || status}</span>`;
   if (status === 'rejeitada' && trip.listagem_parecer_comentario) {
-    statusHtml += `<div class="text-xs text-red-700 mt-2">🚫 ${trip.listagem_parecer_comentario} <span class="text-slate-500">— ${validatorFullName(trip.listagem_parecer_por)}</span></div>`;
+    statusHtml += `<div class="text-xs text-red-700 mt-2">🚫 ${escapeHtml(trip.listagem_parecer_comentario)} <span class="text-slate-500">— ${escapeHtml(validatorFullName(trip.listagem_parecer_por))}</span></div>`;
   } else if (status === 'aceita') {
-    statusHtml += `<div class="text-xs text-emerald-700 mt-2">✅ Aceita por ${validatorFullName(trip.listagem_parecer_por)}${trip.listagem_parecer_em ? ' em ' + new Date(trip.listagem_parecer_em).toLocaleDateString('pt-BR') : ''}</div>`;
+    statusHtml += `<div class="text-xs text-emerald-700 mt-2">✅ Aceita por ${escapeHtml(validatorFullName(trip.listagem_parecer_por))}${trip.listagem_parecer_em ? ' em ' + new Date(trip.listagem_parecer_em).toLocaleDateString('pt-BR') : ''}</div>`;
     if (trip.cooperativa_email_sent_at) statusHtml += `<div class="text-xs text-emerald-700 mt-1">✉️ E-mail para cooperativa enviado em ${new Date(trip.cooperativa_email_sent_at).toLocaleString('pt-BR')} <button onclick="reenviarListagemParaCooperativas('${id}')" class="underline ml-1">Reenviar</button></div>`;
     else if (trip.cooperativa_email_last_error) statusHtml += `<div class="text-xs text-amber-700 mt-1">⚠️ O envio ainda não foi registrado. <button onclick="reenviarListagemParaCooperativas('${id}')" class="underline ml-1">Abrir prévia</button></div>`;
   } else if (status === 'enviada' && trip.listagem_enviada_em) {
@@ -8071,7 +8085,7 @@ function renderListagemVeiculoBloco(did, editable) {
     ? rows.map((p, i) => `
         <div class="flex gap-2 items-center">
           <span class="text-xs text-slate-400 w-5 text-right">${i + 1}.</span>
-          <input type="text" value="${p.nome || ''}" placeholder="Nome completo" oninput="updateListagemField('${did}', ${i}, 'nome', this.value)" class="flex-1 px-2 py-1.5 border rounded text-sm" />
+          <input type="text" value="${escapeHtml(p.nome || '')}" placeholder="Nome completo" oninput="updateListagemField('${did}', ${i}, 'nome', this.value)" class="flex-1 px-2 py-1.5 border rounded text-sm" />
           <select onchange="updateListagemField('${did}', ${i}, 'tipo_documento', this.value)" class="w-36 px-2 py-1.5 border rounded text-sm">
             <option value="cpf" ${p.tipo_documento === 'cpf' ? 'selected' : ''}>CPF</option>
             <option value="rg" ${p.tipo_documento === 'rg' ? 'selected' : ''}>RG</option>
@@ -8080,7 +8094,7 @@ function renderListagemVeiculoBloco(did, editable) {
           <input type="text" value="${p.documento || ''}" placeholder="Número" oninput="updateListagemField('${did}', ${i}, 'documento', this.value)" class="w-32 px-2 py-1.5 border rounded text-sm" />
           <button onclick="removeListagemRow('${did}', ${i})" class="text-slate-400 hover:text-red-600 text-sm px-1">✕</button>
         </div>`).join('')
-    : (rows.filter((p) => p.nome && p.nome.trim()).map((p, i) => `<div class="text-sm text-slate-700">${i + 1}. ${p.nome}${p.documento ? ' - ' + p.documento : ''}</div>`).join('')
+    : (rows.filter((p) => p.nome && p.nome.trim()).map((p, i) => `<div class="text-sm text-slate-700">${i + 1}. ${escapeHtml(p.nome)}${p.documento ? ' - ' + p.documento : ''}</div>`).join('')
         || '<p class="text-xs text-slate-400">Nenhum passageiro preenchido.</p>');
 
   const atingiuCapacidade = capacidade > 0 && rows.length >= capacidade;
@@ -8099,7 +8113,7 @@ function renderListagemVeiculoBloco(did, editable) {
   return `
     <div class="border rounded-xl p-4 shadow-sm">
       <div class="flex items-center justify-between mb-3">
-        <div class="font-semibold text-sm">🚌 ${v ? `${v.plate} · ${v.capacity} lugares` : 'Veículo não vinculado'}${d ? ` <span class="text-slate-500 font-normal">· ${escapeHtml(d.name)} · ${escapeHtml(lvCoopNome(did))}</span>` : ''}</div>
+        <div class="font-semibold text-sm">🚌 ${v ? `${escapeHtml(v.plate)} · ${v.capacity} lugares` : 'Veículo não vinculado'}${d ? ` <span class="text-slate-500 font-normal">· ${escapeHtml(d.name)} · ${escapeHtml(lvCoopNome(did))}</span>` : ''}</div>
         <div class="text-xs ${corContagem}">${preenchidos}/${capacidade || '?'} preenchidos</div>
       </div>
       ${escolhas}
@@ -8259,9 +8273,41 @@ function tipoDocumentoDoTexto(t) {
   return 'cpf';
 }
 // Lê a planilha (.xlsx) enviada pela unidade e traz nome/documento para a edição manual.
+// Segurança: planilhas enviadas pelas unidades são lidas com o ExcelJS (somente .xlsx).
+// O leitor antigo (SheetJS 0.18) tem falhas conhecidas ao abrir arquivos manipulados.
+async function lerPlanilhaComoLinhas(buffer, maxLinhas = 2000) {
+  if (!window.ExcelJS) throw new Error('leitor de Excel indisponível');
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length > 15 * 1024 * 1024) throw new Error('arquivo muito grande');
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) throw new Error('use um arquivo .xlsx');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer);
+  const ws = wb.worksheets[0];
+  if (!ws) return [];
+  const texto = (v) => {
+    if (v === null || v === undefined) return '';
+    if (v instanceof Date) return v.toLocaleDateString('pt-BR');
+    if (typeof v === 'object') {
+      if (Array.isArray(v.richText)) return v.richText.map((r) => r.text || '').join('');
+      if ('text' in v) return String(v.text ?? '');
+      if ('result' in v) return texto(v.result);
+      return '';
+    }
+    return v;
+  };
+  const linhas = [];
+  const total = Math.min(ws.rowCount, maxLinhas);
+  for (let i = 1; i <= total; i++) {
+    const vals = ws.getRow(i).values || [];
+    const linha = [];
+    for (let c = 1; c < vals.length; c++) linha.push(texto(vals[c]));
+    linhas.push(linha);
+  }
+  return linhas;
+}
 async function importarArquivoListagemAdmin(did, silencioso = false) {
   const file = listagemUploadsByDriver[did] || listagemFilesByDriver[did];
-  if (!file || !window.XLSX) { if (!silencioso) toast('⚠️ Não foi possível ler o arquivo nesta tela.', true); return false; }
+  if (!file || !window.ExcelJS) { if (!silencioso) toast('⚠️ Não foi possível ler o arquivo nesta tela.', true); return false; }
   try {
     let buffer;
     if (file instanceof File) buffer = await file.arrayBuffer();
@@ -8273,8 +8319,7 @@ async function importarArquivoListagemAdmin(did, silencioso = false) {
       if (!response.ok) throw new Error('arquivo indisponível');
       buffer = await response.arrayBuffer();
     }
-    const book = XLSX.read(buffer, { type: 'array' });
-    const linhas = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { header: 1, defval: '' });
+    const linhas = await lerPlanilhaComoLinhas(buffer);
     const cab = linhas.findIndex((l) => l.some((c) => /nome/i.test(String(c))));
     if (cab < 0) throw new Error('coluna "Nome" não encontrada');
     const cNome = linhas[cab].findIndex((c) => /nome/i.test(String(c)));
@@ -8343,7 +8388,8 @@ function onListagemPdfSelected(driverId, input) {
 function abrirArquivoListagem(driverId) {
   const file = listagemUploadsByDriver[driverId] || listagemFilesByDriver[driverId];
   if (!file?.drive_url) { toast('⚠️ O arquivo ainda não foi enviado ao Drive.', true); return; }
-  window.open(file.drive_url, '_blank', 'noopener');
+  const destinoSeguro = urlSegura(file.drive_url); if (!destinoSeguro) { toast('⚠️ Endereço do arquivo inválido.', true); return; }
+  window.open(destinoSeguro, '_blank', 'noopener');
 }
 
 async function visualizarListagemExcel(driverId) {
@@ -8352,7 +8398,7 @@ async function visualizarListagemExcel(driverId) {
   if (!file || !preview) return;
   preview.classList.remove('hidden');
   preview.innerHTML = '<p class="text-sm text-slate-600">Lendo a planilha enviada…</p>';
-  if (!window.XLSX) { preview.innerHTML = '<p class="text-sm text-red-700">Não foi possível carregar o leitor de Excel. Abra o arquivo no Drive.</p>'; return; }
+  if (!window.ExcelJS) { preview.innerHTML = '<p class="text-sm text-red-700">Não foi possível carregar o leitor de Excel. Abra o arquivo no Drive.</p>'; return; }
   try {
     let buffer;
     if (file instanceof File) buffer = await file.arrayBuffer();
@@ -8364,9 +8410,7 @@ async function visualizarListagemExcel(driverId) {
       if (!response.ok) throw new Error('arquivo indisponível');
       buffer = await response.arrayBuffer();
     }
-    const book = XLSX.read(buffer, { type: 'array' });
-    const sheet = book.Sheets[book.SheetNames[0]];
-    const values = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' }).slice(0, 80).map((row) => row.slice(0, 8));
+    const values = (await lerPlanilhaComoLinhas(buffer, 80)).map((row) => row.slice(0, 8));
     if (!values.length) throw new Error('planilha sem dados');
     const cols = Math.max(...values.map((row) => row.length));
     preview.innerHTML = `<div class="mb-2 flex items-center justify-between gap-3"><div><strong class="text-sm text-slate-900">Prévia da planilha</strong><p class="text-xs text-slate-600">${escapeHtml(file.filename || file.name || 'Listagem')}</p></div><button onclick="abrirArquivoListagem('${driverId}')" class="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-blue-700">Abrir arquivo</button></div><div class="max-h-96 overflow-auto border rounded-lg bg-white"><table class="min-w-full text-left text-xs"><tbody>${values.map((row, i) => `<tr class="${i === 0 ? 'bg-emerald-700 text-white font-bold' : i % 2 ? 'bg-slate-50' : 'bg-white'}">${Array.from({ length: cols }, (_, c) => `<td class="border px-2 py-1.5 align-top">${escapeHtml(String(row[c] ?? ''))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -8914,7 +8958,7 @@ function buildListagemEmailHtml(trip, driverIdsForCoop, grouped, files) {
     }
     if (arquivo) {
       const nome = esc(arquivo.filename || 'Abrir listagem');
-      return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0"><strong>Listagem de passageiros:</strong> ${arquivo.drive_url ? `<a href="${esc(arquivo.drive_url)}">${nome}</a>` : nome}</p></section>`;
+      return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0"><strong>Listagem de passageiros:</strong> ${urlSegura(arquivo.drive_url) ? `<a href="${esc(urlSegura(arquivo.drive_url))}">${nome}</a>` : nome}</p></section>`;
     }
     return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0;color:#64748b">Listagem não encontrada.</p></section>`;
   }).join('');
@@ -9473,7 +9517,7 @@ function populateAgendamentoDestinoSelect() {
 
   const visiveis = schools.filter((s) => s.active !== false);
   sel.innerHTML = '<option value="">— selecione a escola de destino —</option>' +
-    visiveis.map((s) => `<option value="${s.id}">${s.name}</option>`).join('');
+    visiveis.map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
 
   const escolaSelecionada = document.getElementById('wEscola')?.value;
   if (escolaSelecionada && escolaSelecionada !== '__outra__' && visiveis.some((s) => s.id === escolaSelecionada)) {
@@ -9651,7 +9695,7 @@ function renderPcdRows() {
     <div class="grid grid-cols-3 gap-2 items-end border-b border-slate-200 pb-2">
       <div>
         <label class="block text-xs font-medium mb-1">Nome do aluno</label>
-        <input type="text" value="${p.nome_aluno}" oninput="updatePcdField(${i}, 'nome_aluno', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
+        <input type="text" value="${escapeHtml(p.nome_aluno)}" oninput="updatePcdField(${i}, 'nome_aluno', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Documento do aluno</label>
@@ -9666,7 +9710,7 @@ function renderPcdRows() {
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Nome do apoio</label>
-        <input type="text" value="${p.nome_apoio}" oninput="updatePcdField(${i}, 'nome_apoio', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
+        <input type="text" value="${escapeHtml(p.nome_apoio)}" oninput="updatePcdField(${i}, 'nome_apoio', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Documento do apoio</label>
@@ -10060,16 +10104,16 @@ function renderResumo() {
 
   document.getElementById('resumoSolicitacao').innerHTML = `
     <div><strong>Tipo de solicitação:</strong> ${isAgendamento ? 'Agendamento recebido' : 'Excursão da unidade'}</div>
-    <div><strong>Unidade vinculada:</strong> ${escola || '-'}</div>
-    <div class="pt-2"><strong>Origem:</strong> ${origem || '-'}</div>
-    <div class="text-slate-500"><strong>Endereço da origem:</strong> ${origemEndereco || '-'}</div>
-    <div class="pt-2"><strong>Destino:</strong> ${destino || '-'}</div>
-    <div class="text-slate-500"><strong>Endereço do destino:</strong> ${destinoEndereco || '-'}</div>
-    <div><strong>Cidade:</strong> ${cidade || '-'}</div>
+    <div><strong>Unidade vinculada:</strong> ${escapeHtml(escola || '-')}</div>
+    <div class="pt-2"><strong>Origem:</strong> ${escapeHtml(origem || '-')}</div>
+    <div class="text-slate-500"><strong>Endereço da origem:</strong> ${escapeHtml(origemEndereco || '-')}</div>
+    <div class="pt-2"><strong>Destino:</strong> ${escapeHtml(destino || '-')}</div>
+    <div class="text-slate-500"><strong>Endereço do destino:</strong> ${escapeHtml(destinoEndereco || '-')}</div>
+    <div><strong>Cidade:</strong> ${escapeHtml(cidade || '-')}</div>
     <div><strong>Turno (automático):</strong> ${turnoLabel}</div>
     <div><strong>Data/Hora:</strong> ${data ? new Date(data + 'T00:00').toLocaleDateString('pt-BR') : '-'} às ${hora || '-'}${horaRetorno ? ' (retorno previsto ' + horaRetorno + ')' : ''}</div>
     <div><strong>Passageiros:</strong> ${alunos} alunos + ${acompanhantes} acompanhantes${pca ? ` + ${pca} PCD + ${apoios} apoio(s)` : ''} = <strong>${alunos + acompanhantes + pca + apoios} pessoas</strong></div>
-    <div><strong>Público-alvo:</strong> ${publicoAlvoLabel(document.getElementById('wPublicoAlvo').value)}</div>
+    <div><strong>Público-alvo:</strong> ${escapeHtml(publicoAlvoLabel(document.getElementById('wPublicoAlvo').value))}</div>
     <div><strong>Tipo:</strong> ${recorrenciaTxt}</div>
   `;
 
@@ -10467,7 +10511,7 @@ function renderVeiculos() {
           <i data-lucide="${icon}" class="w-6 h-6 ${iconColor}"></i>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-base bg-slate-100 px-2 py-1 rounded font-mono font-bold">${v.plate}</span>
+          <span class="text-base bg-slate-100 px-2 py-1 rounded font-mono font-bold">${escapeHtml(v.plate)}</span>
           ${podeEditar ? `<button onclick="openVehicleModal('${v.id}')" class="text-xs text-emerald-600 hover:text-emerald-800">Editar</button>` : ''}
         </div>
       </div>
@@ -10597,12 +10641,12 @@ function renderMotoristas() {
     const cnhVencida = m.cnh_vencimento && m.cnh_vencimento < hoje;
     return `
     <tr class="hover:bg-slate-50">
-      <td class="px-4 py-3 text-sm font-medium">${m.name}</td>
-      <td class="px-4 py-3 text-sm font-mono text-xs">${m.cnh || '-'}</td>
+      <td class="px-4 py-3 text-sm font-medium">${escapeHtml(m.name)}</td>
+      <td class="px-4 py-3 text-sm font-mono text-xs">${escapeHtml(m.cnh || '-')}</td>
       <td class="px-4 py-3 text-sm ${cnhVencida ? 'text-red-600 font-medium' : ''}">${m.cnh_vencimento ? new Date(m.cnh_vencimento + 'T00:00').toLocaleDateString('pt-BR') : '-'}${cnhVencida ? ' ⚠️' : ''}</td>
-      <td class="px-4 py-3 text-sm">${m.phone || '-'}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(m.phone || '-')}</td>
       <td class="px-4 py-3 text-sm">${cooperativaName(m)}</td>
-      <td class="px-4 py-3 text-sm">${v ? `${v.plate} (${v.capacity} lug.)` : '<span class="text-slate-400">—</span>'}</td>
+      <td class="px-4 py-3 text-sm">${v ? `${escapeHtml(v.plate)} (${escapeHtml(v.capacity)} lug.)` : '<span class="text-slate-400">—</span>'}</td>
       <td class="px-4 py-3 text-sm whitespace-nowrap">
         ${m.active === false ? '<span class="bg-slate-100 text-slate-500 px-2 py-1 rounded text-xs font-medium">Inativo</span>' : '<span class="bg-emerald-100 text-emerald-800 px-2 py-1 rounded text-xs font-medium">Ativo</span>'}
         ${podeEditar ? `<button onclick="openDriverModal('${m.id}')" class="ml-2 text-xs text-emerald-600 hover:text-emerald-800">Editar</button>` : ''}
@@ -10657,7 +10701,7 @@ function openDriverModal(id) {
   populateCooperativaSelect('newMotoristaCooperativaId', m ? m.cooperativa_id : '');
   const vSel = document.getElementById('newMotoristaVeiculo');
   if (vSel) {
-    vSel.innerHTML = '<option value="">— nenhum —</option>' + vehicles.filter((v) => v.active !== false).map((v) => `<option value="${v.id}" ${m && m.vehicle_id === v.id ? 'selected' : ''}>${v.plate} (${v.capacity} lugares)</option>`).join('');
+    vSel.innerHTML = '<option value="">— nenhum —</option>' + vehicles.filter((v) => v.active !== false).map((v) => `<option value="${v.id}" ${m && m.vehicle_id === v.id ? 'selected' : ''}>${escapeHtml(v.plate)} (${v.capacity} lugares)</option>`).join('');
   }
   document.getElementById('driverModalTitle').textContent = m ? '👤 Editar motorista' : '👤 Novo motorista';
   document.getElementById('driverModal').classList.remove('hidden');
@@ -10752,9 +10796,9 @@ function renderUnidades() {
       <td class="px-4 py-3 text-sm font-bold text-blue-700">${escapeHtml(s.acronym || '-')}</td>
       <td class="px-4 py-3 text-sm font-medium">${escapeHtml(s.name)}</td>
       <td class="px-4 py-3 text-sm">${s.tipo === 'entidade' ? 'Entidade' : 'Escola'}</td>
-      <td class="px-4 py-3 text-sm">${s.address || '-'}<div class="text-xs text-slate-500">${s.city || '-'}</div></td>
-      <td class="px-4 py-3 text-sm">${s.email || '-'}</td>
-      <td class="px-4 py-3 text-sm">${s.phone || s.contact || '-'}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(s.address || '-')}<div class="text-xs text-slate-500">${escapeHtml(s.city || '-')}</div></td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(s.email || '-')}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(s.phone || s.contact || '-')}</td>
       <td class="px-4 py-3 text-sm whitespace-nowrap">${statusBadge}<button onclick="openUnidadeModal('${s.id}')" class="ml-2 text-xs text-emerald-600 hover:text-emerald-800">Editar</button>${toggleBtn}<button onclick="deleteSchoolSafely('${s.id}')" class="ml-2 text-xs text-red-600 hover:text-red-800">Excluir</button></td>
     </tr>`;
   }).join('');
@@ -10866,9 +10910,9 @@ function renderCooperativas() {
       : `<button onclick="toggleCooperativaActive('${c.id}')" class="ml-2 text-xs text-red-600 hover:text-red-800">Bloquear</button>`;
     return `
     <tr class="hover:bg-slate-50">
-      <td class="px-4 py-3 text-sm font-medium">${c.name}</td>
-      <td class="px-4 py-3 text-sm">${c.email || '<span class="text-amber-600">sem e-mail cadastrado</span>'}</td>
-      <td class="px-4 py-3 text-sm">${c.phone || '-'}</td>
+      <td class="px-4 py-3 text-sm font-medium">${escapeHtml(c.name)}</td>
+      <td class="px-4 py-3 text-sm">${c.email ? escapeHtml(c.email) : '<span class="text-amber-600">sem e-mail cadastrado</span>'}</td>
+      <td class="px-4 py-3 text-sm">${escapeHtml(c.phone || '-')}</td>
       <td class="px-4 py-3 text-xs"><span class="block ${c.opera_atf === false ? 'text-slate-400' : 'text-amber-700'}">${c.opera_atf === false ? '— ATF' : '✓ ATF'}</span><span class="block ${c.opera_pcd ? 'text-violet-700' : 'text-slate-400'}">${c.opera_pcd ? '✓ PCD' : '— PCD'}</span></td>
       <td class="px-4 py-3 text-sm whitespace-nowrap">${statusBadge}${podeEditarCoop ? `<button onclick="openCooperativaModal('${c.id}')" class="ml-2 text-xs text-emerald-600 hover:text-emerald-800">Editar</button>${toggleBtn}` : ''}</td>
     </tr>`;
@@ -10995,7 +11039,7 @@ function populateUnidadeFilterSelect(selId) {
   if (!sel) return;
   const atual = sel.value;
   sel.innerHTML = '<option value="">Todas</option>'
-    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${s.name}</option>`).join('')
+    + schools.filter((s) => s.tipo !== 'entidade').map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('')
     + '<option value="__OUTROS__">Entidade / Outro</option>';
   sel.value = atual;
 }
@@ -11920,6 +11964,7 @@ function videoAjudaInfo(url) {
 }
 function linkVideoAjuda(url, titulo) {
   if (!url) return '';
+  if (!urlSegura(url) && !/^assets\/[\w./-]+$/.test(String(url))) return '';
   if (!/\.mp4(\?|$)/i.test(url)) return `<a href="${escapeHtml(url)}" target="_blank" rel="noopener" class="font-semibold text-blue-700">▶ Ver vídeo</a>`;
   const info = videoAjudaInfo(url);
   return `<button type="button" data-video="${escapeHtml(url)}" data-titulo="${escapeHtml(info?.titulo || titulo || 'Vídeo')}" onclick="abrirVideoAjuda(this.dataset.video, this.dataset.titulo)" class="font-semibold text-blue-700 hover:underline">▶ Ver vídeo${info?.duracao ? ` (${info.duracao})` : ''}</button>`;

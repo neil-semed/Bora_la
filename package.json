@@ -9,6 +9,6 @@
     "test:supabase-mode": "node test/supabase-mode.js"
   },
   "devDependencies": {
-    "playwright": "1.52.0"
+    "playwright": "1.66.1"
   }
 }
