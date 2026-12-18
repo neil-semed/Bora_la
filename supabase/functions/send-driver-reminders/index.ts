@@ -4,16 +4,25 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+// Comparação em tempo constante (não revela o segredo por diferença de tempo).
+function iguaisSeguro(a: string, b: string) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  let diff = x.length ^ y.length;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] || 0) ^ (y[i] || 0);
+  return diff === 0;
+}
+
 Deno.serve(async (req) => {
+  if (req.method !== 'POST' && req.method !== 'GET') return json({ error: 'Método não suportado.' }, 405);
   const expected = Deno.env.get('CRON_SECRET');
-  if (!expected || req.headers.get('x-cron-secret') !== expected) return json({ error: 'Não autorizado.' }, 401);
+  if (!expected || expected.length < 24 || !iguaisSeguro(req.headers.get('x-cron-secret') || '', expected)) return json({ error: 'Não autorizado.' }, 401);
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const now = new Date();
   const { data: trips, error } = await admin.from('excursions')
     .select('id,trip_date,departure_time,destination,status,situacao,driver_reminder_24h_sent_at,excursion_drivers(driver_id)')
     .eq('status', 'approved').is('driver_reminder_24h_sent_at', null)
     .not('situacao', 'in', '(cancelada,reprovada)');
-  if (error) return json({ error: error.message }, 500);
+  if (error) { console.error('send-driver-reminders', error); return json({ error: 'Erro ao consultar viagens.' }, 500); }
   let sent = 0;
   for (const trip of trips || []) {
     const departure = new Date(`${trip.trip_date}T${String(trip.departure_time).slice(0, 5)}:00-03:00`);
