@@ -5710,10 +5710,10 @@ function cardMarkCarroHTML(l, mostrarMotorista = false) {
   // palavra, além do sublinhado que já existia no horário correspondente.
   const classeRotulo = (destacarIda || destacarVolta) ? 'text-base font-bold text-blue-700' : 'text-slate-500 text-xs';
   const rotuloHorario = destacarIda ? '<u>Ida</u>' : destacarVolta ? '<u>Volta</u>' : 'Saída → Retorno';
-  const horaSaidaHTML = destacarIda ? `<u>${horaComH(l.hora_saida)}</u>` : horaComH(l.hora_saida);
-  const horaRetornoHTML = l.hora_retorno ? (destacarVolta ? `<u>${horaComH(l.hora_retorno)}</u>` : horaComH(l.hora_retorno)) : '';
+  const horaSaidaHTML = destacarIda ? `<u>${escapeHtml(horaComH(l.hora_saida))}</u>` : escapeHtml(horaComH(l.hora_saida));
+  const horaRetornoHTML = l.hora_retorno ? (destacarVolta ? `<u>${escapeHtml(horaComH(l.hora_retorno))}</u>` : escapeHtml(horaComH(l.hora_retorno))) : '';
   return `
-    <div class="driver-trip-card rounded-lg overflow-hidden bg-white shadow-sm border-l-4 border-blue-400 mb-3" data-horario="${l.hora_saida || ''}">
+    <div class="driver-trip-card rounded-lg overflow-hidden bg-white shadow-sm border-l-4 border-blue-400 mb-3" data-horario="${escapeHtml(l.hora_saida || '')}">
       <div class="px-4 py-2.5 flex items-center justify-between gap-2 bg-blue-50 border-b border-blue-100">
         <span class="text-sm font-semibold">${l.data_viagem ? new Date(l.data_viagem + 'T00:00').toLocaleDateString('pt-BR') : ''}</span>
         <span class="px-2 py-1 rounded text-xs font-bold bg-blue-600 text-white whitespace-nowrap">🚐 MarkCarro</span>
@@ -5733,7 +5733,7 @@ function cardMarkCarroHTML(l, mostrarMotorista = false) {
         </div>
         ${l.qtd_pessoas ? `<div class="flex items-center justify-between gap-2">
           <span class="text-slate-500 text-xs">Passageiros</span>
-          <span class="font-medium">${l.qtd_pessoas} total</span>
+          <span class="font-medium">${escapeHtml(l.qtd_pessoas)} total</span>
         </div>` : ''}
         ${l.nome_solicitante ? `<div class="text-xs text-slate-600"><span class="text-slate-400">Solicitante:</span> ${escapeHtml(l.nome_solicitante)}${l.telefone_solicitante ? ` • ${escapeHtml(l.telefone_solicitante)}` : ''}</div>` : ''}
         ${mostrarMotorista && l.motorista ? `<div class="text-xs text-slate-700"><span class="text-slate-400">Motorista(s) escalado(s):</span> ${escapeHtml(l.motorista)}</div>` : ''}
