@@ -1224,7 +1224,15 @@ async function loadProfiles() {
     const { data } = await sb.from('profiles').select('id, full_name, email, phone, role, school_id, driver_id, cooperativa_id, access_profile_id, active');
     profilesById = {};
     allProfiles = data || [];
-    (data || []).forEach((p) => { profilesById[p.id] = p; });
+    if (!['admin', 'operacional', 'agente_externo'].includes(currentUser?.role)) {
+      // Perfis de motorista: só o nome (sem e-mail e telefone) para os demais perfis.
+      const { data: mots, error: errMots } = await sb.rpc('perfis_motoristas_nomes');
+      if (!errMots && Array.isArray(mots)) {
+        const ja = new Set(allProfiles.map((p) => p.id));
+        allProfiles = allProfiles.concat(mots.filter((m) => !ja.has(m.id)));
+      }
+    }
+    allProfiles.forEach((p) => { profilesById[p.id] = p; });
   } else if (currentUser) {
     // Modo demo não tem outros perfis "reais" pra consultar - registra pelo menos
     // o usuário atual, então se ele mesmo validar algo o nome aparece certinho.
@@ -2996,8 +3004,16 @@ async function loadVehicles() {
 
 async function loadDrivers() {
   if (sb) {
-    const { data } = await sb.from('drivers').select('*').order('name');
-    drivers = data || [];
+    // CNH, vencimento e telefone só chegam para Admin/Co_Admin (e, pela RLS, para a
+    // cooperativa dos próprios motoristas e o motorista/colegas). Os demais recebem só o nome.
+    const completo = ['admin', 'operacional'].includes(currentUser?.role);
+    const [{ data }, nomes] = await Promise.all([
+      sb.from('drivers').select('*').order('name'),
+      completo ? Promise.resolve(null) : sb.rpc('motoristas_nomes')
+    ]);
+    if (completo || !nomes || nomes.error || !Array.isArray(nomes.data)) { drivers = data || []; return; }
+    const porId = new Map((data || []).map((d) => [d.id, d]));
+    drivers = nomes.data.map((n) => porId.get(n.id) || n);
   }
 }
 
@@ -10517,7 +10533,7 @@ function renderVeiculos() {
       </div>
       <h3 class="font-semibold text-slate-800 capitalize"><i data-lucide="${icon}" class="w-4 h-4 inline ${iconColor}"></i> ${(v.type || '').replace('-', ' ')}</h3>
       <p class="text-sm text-slate-500">${v.cooperative || '-'}</p>
-      ${(() => { const ds = drivers.filter((item) => item.vehicle_id === v.id); return ds.length ? `<div class="mt-2 mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700"><strong class="text-indigo-700">Motorista(s):</strong>${ds.map((d) => `<br>${escapeHtml(d.name)} · ${escapeHtml(d.phone || 'não informado')}`).join('')}</div>` : '<p class="mb-3 text-xs text-slate-400">Sem motorista vinculado.</p>'; })()}
+      ${(() => { const ds = drivers.filter((item) => item.vehicle_id === v.id); return ds.length ? `<div class="mt-2 mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700"><strong class="text-indigo-700">Motorista(s):</strong>${ds.map((d) => `<br>${escapeHtml(d.name)}${'phone' in d ? ` · ${escapeHtml(d.phone || 'não informado')}` : ''}`).join('')}</div>` : '<p class="mb-3 text-xs text-slate-400">Sem motorista vinculado.</p>'; })()}
       <div class="flex items-center justify-between text-sm border-t border-slate-100 pt-3">
         <span class="text-slate-600"><i data-lucide="users" class="w-4 h-4 inline"></i> ${v.capacity} lugares</span>
         <span class="flex items-center gap-2">
