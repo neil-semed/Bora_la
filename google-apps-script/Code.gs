@@ -63,6 +63,39 @@ function userIdDoToken_(token) {
   } catch (err) { return ''; }
 }
 
+// Assinatura real (primeiros bytes) de cada formato aceito: o tipo informado pelo
+// navegador não basta, o conteúdo precisa confirmar.
+const ASSINATURAS_ = {
+  'application/pdf': ['25504446'],
+  'application/msword': ['d0cf11e0'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['504b0304'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['504b0304'],
+  'image/jpeg': ['ffd8ff'],
+  'image/png': ['89504e47'],
+};
+const EXTENSOES_ = {
+  'application/pdf': ['pdf'], 'application/msword': ['doc'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'image/jpeg': ['jpg', 'jpeg'], 'image/png': ['png'],
+};
+function hexInicio_(bytes) {
+  let h = '';
+  for (let i = 0; i < Math.min(8, bytes.length); i++) h += ((bytes[i] + 256) % 256).toString(16).padStart(2, '0');
+  return h;
+}
+function conferirConteudo_(mimeType, bytes) {
+  const hex = hexInicio_(bytes);
+  if (!(ASSINATURAS_[mimeType] || []).some((sig) => hex.indexOf(sig) === 0)) throw new Error('O conteúdo do arquivo não corresponde ao formato informado.');
+}
+// Nome seguro: sem caracteres de controle/caminho, até 150 caracteres e com extensão coerente com o tipo.
+function nomeSeguro_(filename, mimeType) {
+  let nome = String(filename || 'documento').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 150) || 'documento';
+  const ext = (nome.split('.').pop() || '').toLowerCase();
+  if (!(EXTENSOES_[mimeType] || []).includes(ext)) throw new Error('A extensão do arquivo não corresponde ao formato.');
+  return nome;
+}
+
 function authorize_(accessToken, excursionId) {
   if (!accessToken || !excursionId) throw new Error('Sessão ou excursão não informada.');
   const sub = userIdDoToken_(accessToken);
@@ -86,15 +119,43 @@ function authorize_(accessToken, excursionId) {
   if (!['escola', 'admin', 'operacional', 'pedagogia'].includes(role)) throw new Error('Este perfil não pode enviar documentos.');
 }
 
+// Ids de arquivos do Drive que pertencem a esta excursão (consultados com o JWT da pessoa:
+// o RLS só devolve o que ela pode ver). Só esses podem ir para a lixeira.
+function arquivosDaExcursao_(accessToken, excursionId) {
+  const id = encodeURIComponent(excursionId);
+  const [excResp, listResp, finResp] = UrlFetchApp.fetchAll([
+    supabaseRequest_(`/rest/v1/excursions?id=eq.${id}&select=doc_drive_file_id,doc_drive_url`, accessToken),
+    supabaseRequest_(`/rest/v1/excursion_listagem_files?excursion_id=eq.${id}&select=drive_file_id,drive_url`, accessToken),
+    supabaseRequest_(`/rest/v1/finance_requests?root_excursion_id=eq.${id}&select=document_drive_url`, accessToken),
+  ]);
+  const ids = [];
+  const deUrl = (u) => (String(u || '').match(/\/d\/([^/?#]+)/) || [])[1] || '';
+  [excResp, listResp, finResp].forEach((resp) => {
+    if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) return;
+    (JSON.parse(resp.getContentText() || '[]') || []).forEach((r) => {
+      [r.doc_drive_file_id, r.drive_file_id, deUrl(r.doc_drive_url), deUrl(r.drive_url), deUrl(r.document_drive_url)].forEach((x) => { if (x) ids.push(String(x)); });
+    });
+  });
+  return ids;
+}
+function lixeiraSePermitido_(accessToken, excursionId, fileId) {
+  if (!fileId) return;
+  if (!arquivosDaExcursao_(accessToken, excursionId).includes(fileId)) return; // arquivo de outra excursão: não mexe
+  try {
+    const antigo = DriveApp.getFileById(fileId);
+    if (antigo.getParents().hasNext() && antigo.getParents().next().getId() === FOLDER_ID) antigo.setTrashed(true);
+  } catch (err) { /* arquivo antigo já não existe: segue */ }
+}
+
 // ENVIO DIRETO (mais rápido): o script só confere o login e abre uma sessão de upload
 // no Google Drive; o navegador manda o arquivo em binário direto para o Drive (sem
 // passar pelo script e sem a conversão em texto). Depois, "finalizar" só põe o
 // arquivo anterior na lixeira.
 function iniciarEnvio_(body) {
-  const filename = String(body.filename || 'documento.pdf');
   const mimeType = String(body.mimeType || '');
   const size = Number(body.size || 0);
   if (!ALLOWED_MIME_TYPES.includes(mimeType)) throw new Error('Formato não permitido. Envie PDF, DOC, DOCX, XLSX, JPG ou PNG.');
+  const filename = nomeSeguro_(body.filename || 'documento.pdf', mimeType);
   if (!size || size > MAX_FILE_BYTES) throw new Error('Arquivo vazio ou maior que 25 MB.');
   const origin = String(body.origin || '');
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) throw new Error('Origem inválida.');
@@ -117,15 +178,31 @@ function iniciarEnvio_(body) {
   return { ok: true, uploadUrl: uploadUrl };
 }
 
-function finalizarEnvio_(body) {
+// Confere o arquivo recém-enviado direto ao Drive (pasta, tamanho, tipo e assinatura real)
+// e só então põe o arquivo anterior desta mesma excursão na lixeira.
+function finalizarEnvio_(body, accessToken) {
   const anterior = String(body.replaceFileId || '');
   const novo = String(body.fileId || '');
-  if (anterior && anterior !== novo) {
+  if (novo) {
+    const arq = DriveApp.getFileById(novo);
+    const naPasta = arq.getParents().hasNext() && arq.getParents().next().getId() === FOLDER_ID;
+    if (!naPasta) throw new Error('Arquivo fora da pasta do Bora Lá.');
+    const recente = (new Date().getTime() - arq.getDateCreated().getTime()) < 60 * 60 * 1000;
+    const mime = arq.getMimeType();
+    const inicio = UrlFetchApp.fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(novo)}?alt=media`, {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), Range: 'bytes=0-7' }, muteHttpExceptions: true,
+    }).getContent();
     try {
-      const antigo = DriveApp.getFileById(anterior);
-      if (antigo.getParents().hasNext() && antigo.getParents().next().getId() === FOLDER_ID) antigo.setTrashed(true);
-    } catch (err) { /* arquivo antigo já não existe: segue */ }
+      if (!recente) throw new Error('Arquivo inválido.');
+      if (!ALLOWED_MIME_TYPES.includes(mime)) throw new Error('Formato não permitido.');
+      if (!arq.getSize() || arq.getSize() > MAX_FILE_BYTES) throw new Error('Arquivo vazio ou maior que 25 MB.');
+      conferirConteudo_(mime, inicio);
+    } catch (err) {
+      arq.setTrashed(true); // conteúdo recusado: não fica no Drive
+      throw err;
+    }
   }
+  if (anterior && anterior !== novo) lixeiraSePermitido_(accessToken, String(body.excursionId || ''), anterior);
   return { ok: true };
 }
 
@@ -134,24 +211,19 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents || '{}');
     authorize_(String(body.accessToken || ''), String(body.excursionId || ''));
     if (body.action === 'iniciar') return json_(iniciarEnvio_(body));
-    if (body.action === 'finalizar') return json_(finalizarEnvio_(body));
+    if (body.action === 'finalizar') return json_(finalizarEnvio_(body, String(body.accessToken || '')));
 
-    const filename = String(body.filename || 'documento.pdf');
     const mimeType = String(body.mimeType || '');
     if (!ALLOWED_MIME_TYPES.includes(mimeType)) throw new Error('Formato não permitido. Envie PDF, DOC, DOCX, XLSX, JPG ou PNG.');
+    const filename = nomeSeguro_(body.filename || 'documento.pdf', mimeType);
     const bytes = Utilities.base64Decode(String(body.fileBase64 || ''));
     if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error('Arquivo vazio ou maior que 25 MB.');
+    conferirConteudo_(mimeType, bytes);
 
     const folder = DriveApp.getFolderById(FOLDER_ID);
     // Arquivo anterior: o app informa o id dele (replaceFileId) e só ele vai para a lixeira,
     // sem varrer a pasta inteira procurando pelo nome (era a parte mais lenta).
-    const anterior = String(body.replaceFileId || '');
-    if (anterior) {
-      try {
-        const antigo = DriveApp.getFileById(anterior);
-        if (antigo.getParents().hasNext() && antigo.getParents().next().getId() === FOLDER_ID) antigo.setTrashed(true);
-      } catch (err) { /* arquivo antigo já não existe: segue */ }
-    }
+    lixeiraSePermitido_(String(body.accessToken || ''), String(body.excursionId || ''), String(body.replaceFileId || ''));
 
     // Sem ajuste de permissão por arquivo: o arquivo herda o compartilhamento da pasta.
     const file = folder.createFile(Utilities.newBlob(bytes, mimeType, filename));
@@ -163,6 +235,8 @@ function doPost(e) {
       viewUrl: 'https://drive.google.com/file/d/' + file.getId() + '/view',
     });
   } catch (err) {
-    return json_({ ok: false, error: String(err && err.message ? err.message : err) });
+    // Mensagem curta, sem detalhes internos.
+    const msg = String(err && err.message ? err.message : err).slice(0, 200);
+    return json_({ ok: false, error: msg });
   }
 }
