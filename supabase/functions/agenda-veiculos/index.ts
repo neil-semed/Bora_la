@@ -35,13 +35,118 @@
 //      exige por padrão em toda function)
 // ============================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-};
+// ---- utilidades de segurança (cópia de _shared/seguranca.ts, para publicar pelo painel) ----
+// ============================================================
+// BORA LÁ - Edge Functions | utilidades de segurança compartilhadas
+// - CORS restrito às origens permitidas (variável ALLOWED_ORIGINS).
+// - Respostas de erro sem detalhes internos (stack/mensagens do banco).
+// - Limite de requisições por usuário/IP (tabela api_rate_limits, migration_059).
+// - Registro de eventos de segurança (tabela security_events, migration_059),
+//   sem senhas, tokens ou conteúdo de e-mail.
+// ============================================================
+
+// Origens do site. Configure em: Supabase > Edge Functions > Secrets > ALLOWED_ORIGINS
+// (lista separada por vírgula). Padrão: o GitHub Pages do Bora Lá.
+const ORIGENS_PADRAO = 'https://neil-semed.github.io';
+
+function origensPermitidas(variavel = 'ALLOWED_ORIGINS'): string[] {
+  return String(Deno.env.get(variavel) || ORIGENS_PADRAO)
+    .split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+}
+
+// aberto = true só para as pontes chamadas por outro sistema quando a variável
+// específica não foi configurada (mantém o funcionamento atual do MarkCarro).
+function corsHeaders(req: Request, opcoes: { variavel?: string; aberto?: boolean; metodos?: string } = {}) {
+  const variavel = opcoes.variavel || 'ALLOWED_ORIGINS';
+  const configurada = !!Deno.env.get(variavel);
+  const origem = (req.headers.get('Origin') || '').replace(/\/$/, '');
+  const lista = origensPermitidas(variavel);
+  const permitir = (!configurada && opcoes.aberto) ? '*' : (lista.includes(origem) ? origem : lista[0]);
+  return {
+    'Access-Control-Allow-Origin': permitir,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': opcoes.metodos || 'POST, OPTIONS',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  };
+}
+
+function resposta(cors: Record<string, string>, body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
+}
+
+function ipDe(req: Request) {
+  return (req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '').split(',')[0].trim().slice(0, 64) || null;
+}
+
+function clienteServico(): SupabaseClient {
+  return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+}
+
+// Registra um evento de segurança. Nunca lança erro (o registro é complementar).
+async function registrarEvento(origem: string, evento: string, req: Request, userId: string | null = null, detalhe: Record<string, unknown> = {}) {
+  try {
+    await clienteServico().from('security_events').insert({ origem, evento, user_id: userId, ip: ipDe(req), detalhe });
+  } catch (_) { /* sem registro: segue */ }
+}
+
+// true = dentro do limite. Se a migration_059 ainda não foi aplicada, não bloqueia.
+async function dentroDoLimite(chave: string, limite: number, janelaSegundos: number) {
+  try {
+    const { data, error } = await clienteServico().rpc('consumir_limite', { p_chave: chave, p_limite: limite, p_janela_segundos: janelaSegundos });
+    if (error) return true;
+    return data !== false;
+  } catch (_) { return true; }
+}
+
+// Confere o token de quem chamou e devolve o usuário e o perfil ATIVO (ou null).
+async function usuarioAtivo(req: Request) {
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
+  const authHeader = req.headers.get('Authorization') || '';
+  if (!/^Bearer\s+\S+/i.test(authHeader)) return null;
+  const caller = createClient(url, anon, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
+  const { data: { user }, error } = await caller.auth.getUser();
+  if (error || !user) return null;
+  const { data: perfil } = await clienteServico().from('profiles')
+    .select('id, role, active, full_name, email, access_profile_id').eq('id', user.id).maybeSingle();
+  if (!perfil || perfil.active === false) return { user, perfil: null, caller };
+  return { user, perfil, caller };
+}
+
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+function textoLimitado(v: unknown, max: number) {
+  return String(v ?? '').slice(0, max);
+}
+// ---- fim das utilidades ----
+
+// SEGURANÇA (revisão 2026-12): sem login, a função devolve só o necessário para
+// saber se a van está ocupada (data, horários, placa, motorista, destino, status).
+// Nome/telefone do solicitante e endereços só saem para quem envia um token de
+// sessão válido do MarkCarro ou do próprio Bora Lá (Authorization: Bearer <token>).
+// O modo "debug" (que devolvia linhas completas de motoristas e veículos) foi removido.
+const MARKCARRO_SUPABASE_URL = 'https://gvtgtdhfciqegnjqcqlf.supabase.co';
+const MARKCARRO_ANON_KEY = Deno.env.get('MARKCARRO_ANON_KEY') || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2dGd0ZGhmY2lxZWduanFjcWxmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg1NTMyNDcsImV4cCI6MjEwNDEyOTI0N30.9E3-rFSagbTmz5cUcCBER0RMvlwi0oLSy6LwxWazWcs';
+let CORS_HEADERS: Record<string, string> = {};
+
+async function sessaoValida(req: Request): Promise<boolean> {
+  const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  if (!token || token.split('.').length !== 3) return false;
+  const tentativas = [
+    { url: MARKCARRO_SUPABASE_URL, key: MARKCARRO_ANON_KEY },
+    { url: Deno.env.get('SUPABASE_URL')!, key: Deno.env.get('SUPABASE_ANON_KEY')! },
+  ];
+  for (const t of tentativas) {
+    if (token === t.key) continue; // a chave pública (anon) não é sessão
+    const r = await fetch(`${t.url}/auth/v1/user`, { headers: { apikey: t.key, Authorization: `Bearer ${token}` } }).catch(() => null);
+    if (r?.ok) return true;
+  }
+  return false;
+}
 
 const STATUS_OCUPA = ['approved', 'in_transit', 'completed'];
 const SITUACAO_NAO_OCUPA = ['cancelada', 'reprovada'];
@@ -85,7 +190,7 @@ function cidadeEhForaDeNovaLima(cidade: string | null | undefined) {
 // conseguirmos confirmar, olhando a própria resposta, se o deploy pegou o
 // código mais recente ou se ainda está rodando uma versão antiga em cache
 // - depois de resolvido o problema do nome do motorista, pode remover.
-const VERSAO_FUNCAO = 'v4-debug-2026-09-23';
+const VERSAO_FUNCAO = 'v5-seguranca-2026-12-18';
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -99,23 +204,25 @@ function diffDias(a: string, b: string) {
 }
 
 Deno.serve(async (req) => {
+  CORS_HEADERS = corsHeaders(req, { variavel: 'BRIDGE_ALLOWED_ORIGINS', aberto: true, metodos: 'GET, POST, OPTIONS' });
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
 
   try {
+    if (!(await dentroDoLimite(`agenda-veiculos:${ipDe(req) || 'sem-ip'}`, 120, 600))) {
+      await registrarEvento('agenda-veiculos', 'limite_excedido', req);
+      return json({ error: 'Muitas solicitações. Aguarde alguns minutos.' }, 429);
+    }
     let desde: string | null = null;
     let ate: string | null = null;
 
-    let debug = false;
     if (req.method === 'GET') {
       const url = new URL(req.url);
       desde = url.searchParams.get('desde');
       ate = url.searchParams.get('ate');
-      debug = url.searchParams.get('debug') === '1';
     } else if (req.method === 'POST') {
       const body = await req.json().catch(() => ({}));
       desde = body?.desde || null;
       ate = body?.ate || null;
-      debug = !!body?.debug;
     } else {
       return json({ error: 'Método não suportado.' }, 405);
     }
@@ -123,7 +230,7 @@ Deno.serve(async (req) => {
     if (!desde || !ate || !/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(ate)) {
       return json({ error: 'Informe "desde" e "ate" no formato YYYY-MM-DD.' }, 400);
     }
-    if (diffDias(desde, ate) > LIMITE_DIAS) {
+    if (isNaN(new Date(desde).getTime()) || isNaN(new Date(ate).getTime()) || diffDias(desde, ate) > LIMITE_DIAS) {
       return json({ error: `Período máximo de ${LIMITE_DIAS} dias por chamada.` }, 400);
     }
 
@@ -139,7 +246,8 @@ Deno.serve(async (req) => {
       .in('status', STATUS_OCUPA)
       .not('situacao', 'in', `(${SITUACAO_NAO_OCUPA.join(',')})`);
 
-    if (error) return json({ error: error.message }, 400);
+    if (error) { console.error('agenda-veiculos', error); return json({ error: 'Não foi possível consultar a agenda.' }, 400); }
+    const completo = await sessaoValida(req);
 
     // PEDIDO DO USUÁRIO ("use a mesma configuração do card do bora lá, com
     // informações do solicitante e setor"): origem/solicitante têm a MESMA
@@ -170,7 +278,7 @@ Deno.serve(async (req) => {
 
     let excursionDrivers: any[] = [];
     if (ids.length) {
-      const r = await admin.from('excursion_drivers').select('*').in('excursion_id', ids);
+      const r = await admin.from('excursion_drivers').select('excursion_id, driver_id').in('excursion_id', ids);
       if (r.error) erroExcursionDrivers = r.error.message;
       excursionDrivers = r.data || [];
     }
@@ -178,7 +286,7 @@ Deno.serve(async (req) => {
     const driverIds = [...new Set(excursionDrivers.map((ed) => ed.driver_id))];
     let driversData: any[] = [];
     if (driverIds.length) {
-      const r = await admin.from('drivers').select('*').in('id', driverIds);
+      const r = await admin.from('drivers').select('id, name, vehicle_id').in('id', driverIds);
       if (r.error) erroDrivers = r.error.message;
       driversData = r.data || [];
     }
@@ -188,7 +296,7 @@ Deno.serve(async (req) => {
     const vehicleIds = [...new Set(driversData.map((d) => d.vehicle_id).filter(Boolean))];
     let vehiclesData: any[] = [];
     if (vehicleIds.length) {
-      const r = await admin.from('vehicles').select('*').in('id', vehicleIds);
+      const r = await admin.from('vehicles').select('id, plate, capacity').in('id', vehicleIds);
       if (r.error) erroVehicles = r.error.message;
       vehiclesData = r.data || [];
     }
@@ -258,32 +366,21 @@ Deno.serve(async (req) => {
           numero_viagens: numeroViagens,
           origem,
           destino: ex.destination,
-          endereco_origem: enderecoOrigem,
-          endereco_destino: ex.destination_address || null,
           qtd_pessoas: qtdPessoas,
-          nome_solicitante: nomeSolicitante,
-          telefone_solicitante: telefoneSolicitante,
+          // Dados de contato/endereço: só com sessão válida.
+          endereco_origem: completo ? enderecoOrigem : null,
+          endereco_destino: completo ? (ex.destination_address || null) : null,
+          nome_solicitante: completo ? nomeSolicitante : null,
+          telefone_solicitante: completo ? telefoneSolicitante : null,
         });
       }
     }
 
     const resposta: any = { versao: VERSAO_FUNCAO, data: linhas };
-    if (debug) {
-      resposta.debug = {
-        excursoes_encontradas: (excursions || []).length,
-        excursion_drivers_encontrados: excursionDrivers.length,
-        excursion_drivers_amostra: excursionDrivers.slice(0, 3),
-        drivers_encontrados: driversData.length,
-        drivers_amostra: driversData.slice(0, 3),
-        vehicles_encontrados: vehiclesData.length,
-        vehicles_amostra: vehiclesData.slice(0, 3),
-        erro_excursion_drivers: erroExcursionDrivers,
-        erro_drivers: erroDrivers,
-        erro_vehicles: erroVehicles,
-      };
-    }
+    if (erroExcursionDrivers || erroDrivers || erroVehicles) console.error('agenda-veiculos', erroExcursionDrivers, erroDrivers, erroVehicles);
     return json(resposta);
   } catch (err) {
-    return json({ error: String(err) }, 500);
+    console.error('agenda-veiculos', err);
+    return json({ error: 'Erro interno. Tente novamente.' }, 500);
   }
 });

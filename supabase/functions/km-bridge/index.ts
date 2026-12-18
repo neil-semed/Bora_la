@@ -55,13 +55,101 @@
 //      feita dentro da própria função, passo 2 da explicação acima)
 // ============================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-};
+// ---- utilidades de segurança (cópia de _shared/seguranca.ts, para publicar pelo painel) ----
+// ============================================================
+// BORA LÁ - Edge Functions | utilidades de segurança compartilhadas
+// - CORS restrito às origens permitidas (variável ALLOWED_ORIGINS).
+// - Respostas de erro sem detalhes internos (stack/mensagens do banco).
+// - Limite de requisições por usuário/IP (tabela api_rate_limits, migration_059).
+// - Registro de eventos de segurança (tabela security_events, migration_059),
+//   sem senhas, tokens ou conteúdo de e-mail.
+// ============================================================
+
+// Origens do site. Configure em: Supabase > Edge Functions > Secrets > ALLOWED_ORIGINS
+// (lista separada por vírgula). Padrão: o GitHub Pages do Bora Lá.
+const ORIGENS_PADRAO = 'https://neil-semed.github.io';
+
+function origensPermitidas(variavel = 'ALLOWED_ORIGINS'): string[] {
+  return String(Deno.env.get(variavel) || ORIGENS_PADRAO)
+    .split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
+}
+
+// aberto = true só para as pontes chamadas por outro sistema quando a variável
+// específica não foi configurada (mantém o funcionamento atual do MarkCarro).
+function corsHeaders(req: Request, opcoes: { variavel?: string; aberto?: boolean; metodos?: string } = {}) {
+  const variavel = opcoes.variavel || 'ALLOWED_ORIGINS';
+  const configurada = !!Deno.env.get(variavel);
+  const origem = (req.headers.get('Origin') || '').replace(/\/$/, '');
+  const lista = origensPermitidas(variavel);
+  const permitir = (!configurada && opcoes.aberto) ? '*' : (lista.includes(origem) ? origem : lista[0]);
+  return {
+    'Access-Control-Allow-Origin': permitir,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': opcoes.metodos || 'POST, OPTIONS',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  };
+}
+
+function resposta(cors: Record<string, string>, body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
+}
+
+function ipDe(req: Request) {
+  return (req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '').split(',')[0].trim().slice(0, 64) || null;
+}
+
+function clienteServico(): SupabaseClient {
+  return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
+}
+
+// Registra um evento de segurança. Nunca lança erro (o registro é complementar).
+async function registrarEvento(origem: string, evento: string, req: Request, userId: string | null = null, detalhe: Record<string, unknown> = {}) {
+  try {
+    await clienteServico().from('security_events').insert({ origem, evento, user_id: userId, ip: ipDe(req), detalhe });
+  } catch (_) { /* sem registro: segue */ }
+}
+
+// true = dentro do limite. Se a migration_059 ainda não foi aplicada, não bloqueia.
+async function dentroDoLimite(chave: string, limite: number, janelaSegundos: number) {
+  try {
+    const { data, error } = await clienteServico().rpc('consumir_limite', { p_chave: chave, p_limite: limite, p_janela_segundos: janelaSegundos });
+    if (error) return true;
+    return data !== false;
+  } catch (_) { return true; }
+}
+
+// Confere o token de quem chamou e devolve o usuário e o perfil ATIVO (ou null).
+async function usuarioAtivo(req: Request) {
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
+  const authHeader = req.headers.get('Authorization') || '';
+  if (!/^Bearer\s+\S+/i.test(authHeader)) return null;
+  const caller = createClient(url, anon, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
+  const { data: { user }, error } = await caller.auth.getUser();
+  if (error || !user) return null;
+  const { data: perfil } = await clienteServico().from('profiles')
+    .select('id, role, active, full_name, email, access_profile_id').eq('id', user.id).maybeSingle();
+  if (!perfil || perfil.active === false) return { user, perfil: null, caller };
+  return { user, perfil, caller };
+}
+
+const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
+function textoLimitado(v: unknown, max: number) {
+  return String(v ?? '').slice(0, max);
+}
+// ---- fim das utilidades ----
+
+// CORS: configure BRIDGE_ALLOWED_ORIGINS com o endereço do MarkCarro (ex.:
+// https://usuario.github.io). Sem a variável, segue aberto como antes.
+let CORS_HEADERS: Record<string, string> = {};
+const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const kmValido = (v: unknown) => v === null || v === undefined || (Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) < 10_000_000);
 
 // URL/anon key do projeto MarkCarro - mesma natureza da BORA_LA_ANON_KEY
 // que já vive em config.js do MarkCarro: chave pública, feita pra ficar em
@@ -193,19 +281,35 @@ async function buscarDriverPorEmail(admin: any, email: string, cnh?: string | nu
 }
 
 Deno.serve(async (req) => {
+  CORS_HEADERS = corsHeaders(req, { variavel: 'BRIDGE_ALLOWED_ORIGINS', aberto: true });
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
   if (req.method !== 'POST') return json({ error: 'Método não suportado.' }, 405);
 
   try {
     const authHeader = req.headers.get('Authorization') || '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    if (!token) return json({ error: 'Não autenticado.' }, 401);
+    if (!token) { await registrarEvento('km-bridge', 'nao_autenticado', req); return json({ error: 'Não autenticado.' }, 401); }
 
     const caller = await verificarUsuarioMarkCarro(token);
-    if (!caller) return json({ error: 'Sessão inválida ou expirada.' }, 401);
+    if (!caller) { await registrarEvento('km-bridge', 'nao_autenticado', req); return json({ error: 'Sessão inválida ou expirada.' }, 401); }
+    if (!(await dentroDoLimite(`km-bridge:${caller.id}`, 120, 600))) {
+      await registrarEvento('km-bridge', 'limite_excedido', req, null, { markcarro_user: caller.id });
+      return json({ error: 'Muitas solicitações. Aguarde alguns minutos.' }, 429);
+    }
 
     const body = await req.json().catch(() => ({}));
     const { action } = body || {};
+    // Validação de entrada (formatos e faixas) antes de qualquer gravação.
+    for (const campo of ['data', 'data_ini', 'data_fim']) {
+      if (body?.[campo] !== undefined && body?.[campo] !== null && !DATA_RE.test(String(body[campo]))) return json({ error: 'Data inválida.' }, 400);
+    }
+    if (!kmValido(body?.km_inicial) || !kmValido(body?.km_final)) return json({ error: 'Quilometragem inválida.' }, 400);
+    if (body?.email_condutor !== undefined && !EMAIL_RE.test(String(body.email_condutor))) return json({ error: 'E-mail inválido.' }, 400);
+    for (const campo of ['id', 'driver_id']) {
+      if (body?.[campo] !== undefined && !UUID_RE.test(String(body[campo]))) return json({ error: 'Identificador inválido.' }, 400);
+    }
+    if (body?.nome_condutor !== undefined) body.nome_condutor = String(body.nome_condutor).slice(0, 120);
+    if (body?.cnh_condutor !== undefined) body.cnh_condutor = String(body.cnh_condutor).slice(0, 30);
 
     const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 
@@ -222,7 +326,7 @@ Deno.serve(async (req) => {
       // km_final + ajustado:true de uma vez só).
       const { email_condutor, nome_condutor, cnh_condutor, data, km_inicial, km_final, ajustado } = body;
       if (!email_condutor || !data || km_inicial == null) return json({ error: 'Preencha e-mail, data e km inicial.' }, 400);
-      if (!(await autorizarEmail(email_condutor))) return json({ error: 'Sem permissão.' }, 403);
+      if (!(await autorizarEmail(email_condutor))) { await registrarEvento('km-bridge', 'acesso_negado', req, null, { markcarro_user: caller.id }); return json({ error: 'Sem permissão.' }, 403); }
 
       const driverId = await resolverOuCriarDriver(admin, email_condutor, nome_condutor, cnh_condutor);
       const novoRegistro: Record<string, unknown> = { driver_id: driverId, log_date: data, odometer_start: km_inicial, odometer_start_at: new Date().toISOString() };
@@ -231,27 +335,27 @@ Deno.serve(async (req) => {
 
       const { data: log, error } = await admin
         .from('driver_km_logs').insert(novoRegistro).select('*').single();
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ data: mapRegistro(log, email_condutor) });
     }
 
     if (action === 'buscar_data') {
       const { email_condutor, cnh_condutor, data } = body;
       if (!email_condutor || !data) return json({ error: 'Informe e-mail e data.' }, 400);
-      if (!(await autorizarEmail(email_condutor))) return json({ error: 'Sem permissão.' }, 403);
+      if (!(await autorizarEmail(email_condutor))) { await registrarEvento('km-bridge', 'acesso_negado', req, null, { markcarro_user: caller.id }); return json({ error: 'Sem permissão.' }, 403); }
 
       const driverId = await buscarDriverPorEmail(admin, email_condutor, cnh_condutor);
       if (!driverId) return json({ data: null });
       const { data: log, error } = await admin
         .from('driver_km_logs').select('*').eq('driver_id', driverId).eq('log_date', data).maybeSingle();
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ data: mapRegistro(log, email_condutor) });
     }
 
     if (action === 'buscar_periodo') {
       const { email_condutor, cnh_condutor, data_ini, data_fim } = body;
       if (!email_condutor || !data_ini || !data_fim) return json({ error: 'Informe e-mail e período.' }, 400);
-      if (!(await autorizarEmail(email_condutor))) return json({ error: 'Sem permissão.' }, 403);
+      if (!(await autorizarEmail(email_condutor))) { await registrarEvento('km-bridge', 'acesso_negado', req, null, { markcarro_user: caller.id }); return json({ error: 'Sem permissão.' }, 403); }
 
       const driverId = await buscarDriverPorEmail(admin, email_condutor, cnh_condutor);
       if (!driverId) return json({ data: [] });
@@ -259,7 +363,7 @@ Deno.serve(async (req) => {
         .from('driver_km_logs').select('*').eq('driver_id', driverId)
         .gte('log_date', data_ini).lte('log_date', data_fim)
         .order('log_date', { ascending: false });
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ data: (logs || []).map((l: any) => mapRegistro(l, email_condutor)) });
     }
 
@@ -269,7 +373,7 @@ Deno.serve(async (req) => {
 
       const { data: atual, error: eAtual } = await admin
         .from('driver_km_logs').select('*, drivers(email)').eq('id', id).maybeSingle();
-      if (eAtual) return json({ error: eAtual.message }, 400);
+      if (eAtual) { console.error('km-bridge', eAtual); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       if (!atual) return json({ error: 'Registro não encontrado.' }, 404);
       const emailDono = atual.drivers?.email;
       if (!emailDono || !(await autorizarEmail(emailDono))) return json({ error: 'Sem permissão.' }, 403);
@@ -282,7 +386,7 @@ Deno.serve(async (req) => {
 
       const { data: log, error } = await admin
         .from('driver_km_logs').update(patch).eq('id', id).select('*').single();
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ data: mapRegistro(log, emailDono) });
     }
 
@@ -292,7 +396,7 @@ Deno.serve(async (req) => {
       if (!(await ehAdminMarkCarro(caller.id, token))) return json({ error: 'Só administradores podem excluir.' }, 403);
 
       const { error } = await admin.from('driver_km_logs').delete().eq('id', id);
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ ok: true });
     }
 
@@ -301,7 +405,7 @@ Deno.serve(async (req) => {
 
       const { data: logs, error } = await admin
         .from('driver_km_logs').select('*, drivers(id, email, cnh, name)').order('log_date', { ascending: false });
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
 
       // BUG CORRIGIDO (mesmo espírito do buscarDriverExistente por CNH acima,
       // mas aqui pra LISTA INTEIRA de uma vez): motorista do Bora Lá cadastrado
@@ -405,16 +509,17 @@ Deno.serve(async (req) => {
 
       const { data: driverAtual, error: eAtual } = await admin
         .from('drivers').select('id').eq('id', driver_id).maybeSingle();
-      if (eAtual) return json({ error: eAtual.message }, 400);
+      if (eAtual) { console.error('km-bridge', eAtual); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       if (!driverAtual) return json({ error: 'Motorista não encontrado.' }, 404);
 
       const { error } = await admin.from('drivers').update({ email: normalizarEmail(email) }).eq('id', driver_id);
-      if (error) return json({ error: error.message }, 400);
+      if (error) { console.error('km-bridge', error); return json({ error: 'Não foi possível concluir a operação.' }, 400); }
       return json({ ok: true });
     }
 
     return json({ error: 'Ação inválida.' }, 400);
   } catch (err) {
-    return json({ error: String(err) }, 500);
+    console.error('km-bridge', err);
+    return json({ error: 'Erro interno. Tente novamente.' }, 500);
   }
 });
