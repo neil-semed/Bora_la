@@ -189,6 +189,8 @@ begin
     delete from public.excursion_listagem_files where excursion_id = any(ids);
     get diagnostics n_arq = row_count;
 
+    -- Escrita do sistema (a trava de viagens bloqueia quem não tem perfil, como o pg_cron).
+    perform set_config('app.bora_la_system_write', 'true', true);
     update public.excursions
        set lgpd_expurgado_em = now(), passenger_access_token = null
      where id = any(ids);
