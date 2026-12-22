@@ -8,94 +8,8 @@
 // A função preserva a autorização: administradores autenticados podem disparar
 // e-mails; a cooperativa (agente_externo) só pode avisar o e-mail do setor. O destinatário e a cópia são recebidos do próprio sistema.
 
-import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-// ---- utilidades de segurança (cópia de _shared/seguranca.ts, para publicar pelo painel) ----
-// ============================================================
-// BORA LÁ - Edge Functions | utilidades de segurança compartilhadas
-// - CORS restrito às origens permitidas (variável ALLOWED_ORIGINS).
-// - Respostas de erro sem detalhes internos (stack/mensagens do banco).
-// - Limite de requisições por usuário/IP (tabela api_rate_limits, migration_059).
-// - Registro de eventos de segurança (tabela security_events, migration_059),
-//   sem senhas, tokens ou conteúdo de e-mail.
-// ============================================================
-
-// Origens do site. Configure em: Supabase > Edge Functions > Secrets > ALLOWED_ORIGINS
-// (lista separada por vírgula). Padrão: o GitHub Pages do Bora Lá.
-const ORIGENS_PADRAO = 'https://neil-semed.github.io';
-
-function origensPermitidas(variavel = 'ALLOWED_ORIGINS'): string[] {
-  return String(Deno.env.get(variavel) || ORIGENS_PADRAO)
-    .split(',').map((o) => o.trim().replace(/\/$/, '')).filter(Boolean);
-}
-
-// aberto = true só para as pontes chamadas por outro sistema quando a variável
-// específica não foi configurada (mantém o funcionamento atual do MarkCarro).
-function corsHeaders(req: Request, opcoes: { variavel?: string; aberto?: boolean; metodos?: string } = {}) {
-  const variavel = opcoes.variavel || 'ALLOWED_ORIGINS';
-  const configurada = !!Deno.env.get(variavel);
-  const origem = (req.headers.get('Origin') || '').replace(/\/$/, '');
-  const lista = origensPermitidas(variavel);
-  const permitir = (!configurada && opcoes.aberto) ? '*' : (lista.includes(origem) ? origem : lista[0]);
-  return {
-    'Access-Control-Allow-Origin': permitir,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': opcoes.metodos || 'POST, OPTIONS',
-    'Access-Control-Max-Age': '600',
-    Vary: 'Origin',
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-store',
-  };
-}
-
-function resposta(cors: Record<string, string>, body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
-}
-
-function ipDe(req: Request) {
-  return (req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '').split(',')[0].trim().slice(0, 64) || null;
-}
-
-function clienteServico(): SupabaseClient {
-  return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } });
-}
-
-// Registra um evento de segurança. Nunca lança erro (o registro é complementar).
-async function registrarEvento(origem: string, evento: string, req: Request, userId: string | null = null, detalhe: Record<string, unknown> = {}) {
-  try {
-    await clienteServico().from('security_events').insert({ origem, evento, user_id: userId, ip: ipDe(req), detalhe });
-  } catch (_) { /* sem registro: segue */ }
-}
-
-// true = dentro do limite. Se a migration_059 ainda não foi aplicada, não bloqueia.
-async function dentroDoLimite(chave: string, limite: number, janelaSegundos: number) {
-  try {
-    const { data, error } = await clienteServico().rpc('consumir_limite', { p_chave: chave, p_limite: limite, p_janela_segundos: janelaSegundos });
-    if (error) return true;
-    return data !== false;
-  } catch (_) { return true; }
-}
-
-// Confere o token de quem chamou e devolve o usuário e o perfil ATIVO (ou null).
-async function usuarioAtivo(req: Request) {
-  const url = Deno.env.get('SUPABASE_URL')!;
-  const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
-  const authHeader = req.headers.get('Authorization') || '';
-  if (!/^Bearer\s+\S+/i.test(authHeader)) return null;
-  const caller = createClient(url, anon, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
-  const { data: { user }, error } = await caller.auth.getUser();
-  if (error || !user) return null;
-  const { data: perfil } = await clienteServico().from('profiles')
-    .select('id, role, active, full_name, email, access_profile_id').eq('id', user.id).maybeSingle();
-  if (!perfil || perfil.active === false) return { user, perfil: null, caller };
-  return { user, perfil, caller };
-}
-
-const EMAIL_RE = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]{2,}$/;
-function textoLimitado(v: unknown, max: number) {
-  return String(v ?? '').slice(0, max);
-}
-// ---- fim das utilidades ----
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { corsHeaders, resposta, dentroDoLimite, registrarEvento, clienteServico } from '../_shared/seguranca.ts';
 
 const ORIGEM = 'send-cooperativa-email';
 const MAX_DESTINATARIOS = 60;      // para + cópia + cópia oculta, por chamada
@@ -193,7 +107,7 @@ Deno.serve(async (req) => {
       if (callerProfile?.role !== 'agente_externo') {
         const { data: setoresPed } = await callerClient.from('validation_sectors').select('email');
         (setoresPed || []).flatMap((r: { email: string | null }) => emails(r.email)).forEach((e) => setor.add(e.toLowerCase()));
-        const { data: validadores } = await callerClient.from('profiles').select('email').eq('role', 'pedagogia').eq('active', true);
+        const { data: validadores } = await clienteServico().from('profiles').select('email').eq('role', 'pedagogia').eq('active', true);
         (validadores || []).flatMap((r: { email: string | null }) => emails(r.email)).forEach((e) => setor.add(e.toLowerCase()));
       }
       if (cc.length || !to.every((e) => setor.has(e.toLowerCase()))) {
