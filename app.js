@@ -5970,12 +5970,12 @@ function abrirEdicaoCarro(id) {
   wrap.innerHTML = `<div class="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl max-h-[90vh] overflow-y-auto">
     <h4 class="text-base font-bold text-slate-900 mb-3">Editar Solicitação</h4>
     <div class="space-y-3 text-sm">
-      <div class="grid grid-cols-2 gap-3"><label class="block text-xs font-medium text-slate-700">Hora de Saída<input type="time" id="carroEdSaida" value="${carroHora(s.hora_saida)}" class="${campo} mt-1"></label><label class="block text-xs font-medium text-slate-700">Hora de Retorno<input type="time" id="carroEdRetorno" value="${carroHora(s.hora_retorno)}" class="${campo} mt-1"></label></div>
+      <div class="grid grid-cols-2 gap-3"><label class="block text-xs font-medium text-slate-700">Hora de Saída<input type="time" id="carroEdSaida" value="${escapeHtml(carroHora(s.hora_saida))}" class="${campo} mt-1"></label><label class="block text-xs font-medium text-slate-700">Hora de Retorno<input type="time" id="carroEdRetorno" value="${escapeHtml(carroHora(s.hora_retorno))}" class="${campo} mt-1"></label></div>
       <label class="block text-xs font-medium text-slate-700">Origem<select id="carroEdOrigem" onchange="carroAlternarOutro('carroEdOrigem','carroEdOrigemBox')" class="${campo} mt-1">${opcoes(s.origem)}</select></label>
       <div id="carroEdOrigemBox" class="${outro(s.origem) ? '' : 'hidden'}"><input id="carroEdOrigemOutro" value="${outro(s.origem) ? escapeHtml(s.origem) : ''}" placeholder="Informe a origem" class="${campo}"></div>
       <label class="block text-xs font-medium text-slate-700">Destino<select id="carroEdDestino" onchange="carroAlternarOutro('carroEdDestino','carroEdDestinoBox')" class="${campo} mt-1">${opcoes(s.destino)}</select></label>
       <div id="carroEdDestinoBox" class="${outro(s.destino) ? '' : 'hidden'}"><input id="carroEdDestinoOutro" value="${outro(s.destino) ? escapeHtml(s.destino) : ''}" placeholder="Informe o destino" class="${campo}"></div>
-      <label class="block text-xs font-medium text-slate-700">${s.tipo_viagem === 'Motoboy' ? 'Nº de volumes/entregas' : 'Nº Passageiros'}<input type="number" min="1" id="carroEdQtd" value="${s.qtd_pessoas || 1}" class="${campo} mt-1"></label>
+      <label class="block text-xs font-medium text-slate-700">${s.tipo_viagem === 'Motoboy' ? 'Nº de volumes/entregas' : 'Nº Passageiros'}<input type="number" min="1" id="carroEdQtd" value="${escapeHtml(s.qtd_pessoas || 1)}" class="${campo} mt-1"></label>
       <label class="block text-xs font-medium text-slate-700">Justificativa<textarea id="carroEdJust" rows="3" class="${campo} mt-1">${escapeHtml(s.justificativa || '')}</textarea></label>
       <p class="text-xs text-slate-500">Edição disponível só até 12h antes do horário de saída, e somente enquanto nenhum motorista tiver sido atribuído.</p>
     </div>
@@ -7733,7 +7733,7 @@ function renderPassengerRows() {
     <div class="flex gap-2 items-center">
       <span class="text-xs text-slate-400 w-5 text-right">${i + 1}.</span>
       <input type="text" value="${escapeHtml(p.nome)}" placeholder="Nome do passageiro" oninput="updatePassengerField(${i}, 'nome', this.value)" class="flex-1 px-2 py-1.5 border rounded text-sm" />
-      <select onchange="updatePassengerField(${i}, 'tipo_documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm"><option value="cpf" ${(p.tipo_documento||'cpf')==='cpf'?'selected':''}>CPF</option><option value="rg" ${(p.tipo_documento||'')==='rg'?'selected':''}>RG</option><option value="certidao_nascimento" ${(p.tipo_documento||'')==='certidao_nascimento'?'selected':''}>Certidão de nascimento</option></select><input type="text" value="${p.documento || ''}" placeholder="Número do documento" oninput="updatePassengerField(${i}, 'documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm" />
+      <select onchange="updatePassengerField(${i}, 'tipo_documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm"><option value="cpf" ${(p.tipo_documento||'cpf')==='cpf'?'selected':''}>CPF</option><option value="rg" ${(p.tipo_documento||'')==='rg'?'selected':''}>RG</option><option value="certidao_nascimento" ${(p.tipo_documento||'')==='certidao_nascimento'?'selected':''}>Certidão de nascimento</option></select><input type="text" value="${escapeHtml(p.documento || '')}" placeholder="Número do documento" oninput="updatePassengerField(${i}, 'documento', this.value)" class="w-40 px-2 py-1.5 border rounded text-sm" />
       <button onclick="removePassengerRow(${i})" class="text-slate-400 hover:text-red-600 text-sm px-1">✕</button>
     </div>`).join('');
 }
@@ -8107,10 +8107,10 @@ function renderListagemVeiculoBloco(did, editable) {
             <option value="rg" ${p.tipo_documento === 'rg' ? 'selected' : ''}>RG</option>
             <option value="certidao_nascimento" ${p.tipo_documento === 'certidao_nascimento' ? 'selected' : ''}>Certidão</option>
           </select>
-          <input type="text" value="${p.documento || ''}" placeholder="Número" oninput="updateListagemField('${did}', ${i}, 'documento', this.value)" class="w-32 px-2 py-1.5 border rounded text-sm" />
+          <input type="text" value="${escapeHtml(p.documento || '')}" placeholder="Número" oninput="updateListagemField('${did}', ${i}, 'documento', this.value)" class="w-32 px-2 py-1.5 border rounded text-sm" />
           <button onclick="removeListagemRow('${did}', ${i})" class="text-slate-400 hover:text-red-600 text-sm px-1">✕</button>
         </div>`).join('')
-    : (rows.filter((p) => p.nome && p.nome.trim()).map((p, i) => `<div class="text-sm text-slate-700">${i + 1}. ${escapeHtml(p.nome)}${p.documento ? ' - ' + p.documento : ''}</div>`).join('')
+    : (rows.filter((p) => p.nome && p.nome.trim()).map((p, i) => `<div class="text-sm text-slate-700">${i + 1}. ${escapeHtml(p.nome)}${p.documento ? ' - ' + escapeHtml(p.documento) : ''}</div>`).join('')
         || '<p class="text-xs text-slate-400">Nenhum passageiro preenchido.</p>');
 
   const atingiuCapacidade = capacidade > 0 && rows.length >= capacidade;
@@ -9715,7 +9715,7 @@ function renderPcdRows() {
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Documento do aluno</label>
-        <input type="text" value="${p.documento_aluno || ''}" placeholder="CI/CNH/CPF" oninput="updatePcdField(${i}, 'documento_aluno', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
+        <input type="text" value="${escapeHtml(p.documento_aluno || '')}" placeholder="CI/CNH/CPF" oninput="updatePcdField(${i}, 'documento_aluno', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Cadeirante?</label>
@@ -9730,7 +9730,7 @@ function renderPcdRows() {
       </div>
       <div>
         <label class="block text-xs font-medium mb-1">Documento do apoio</label>
-        <input type="text" value="${p.documento_apoio || ''}" placeholder="CI/CNH/CPF" oninput="updatePcdField(${i}, 'documento_apoio', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
+        <input type="text" value="${escapeHtml(p.documento_apoio || '')}" placeholder="CI/CNH/CPF" oninput="updatePcdField(${i}, 'documento_apoio', this.value)" class="w-full px-2 py-1.5 border rounded text-sm" />
       </div>
       <div></div>
     </div>`).join('');
