@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://rjuzhscynuleypaewgak.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests" />
+<meta name="referrer" content="no-referrer" />
+<script>/* anti-clickjacking */if(window.top!==window.self){document.documentElement.style.display="none";try{window.top.location=window.self.location.href}catch(e){}}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aviso de Privacidade - Bora Lá</title>
+<link rel="icon" type="image/png" sizes="512x512" href="assets/favicon-512.png">
+<link href="assets/fonts/nunito.css" rel="stylesheet">
+<style>
+  body { margin:0; background:#f1f5f9; color:#0f172a; font-family:"Nunito","Segoe UI",Arial,sans-serif; font-size:15px; line-height:1.6; }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 48px; }
+  .card { background:#fff; border:1px solid #e2e8f0; border-radius:16px; padding:28px; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:18px; }
+  header img { width:44px; height:44px; border-radius:12px; }
+  h1 { font-size:22px; margin:0; }
+  .meta { color:#64748b; font-size:13px; margin:2px 0 0; }
+  h2 { font-size:16px; color:#065f46; margin:24px 0 6px; }
+  p, li { color:#334155; }
+  ul { padding-left:20px; margin:6px 0; }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-top:6px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #e2e8f0; vertical-align:top; }
+  th { background:#f8fafc; }
+  .contato { background:#ecfdf5; border:1px solid #a7f3d0; border-radius:10px; padding:12px 14px; }
+  a { color:#047857; }
+  @media print { body { background:#fff; } .card { border:0; padding:0; } }
+</style>
+</head>
+<body>
+<main>
+<div class="card">
+  <header>
+    <img src="assets/icon-192.png" alt="">
+    <div>
+      <h1>Aviso de Privacidade — Bora Lá</h1>
+      <p class="meta">Versão <span id="versao">1</span> · vigente desde <span id="vigencia">-</span> · Secretaria Municipal de Educação de Nova Lima</p>
+    </div>
+  </header>
+
+  <p>O Bora Lá é o sistema da SEMED Nova Lima para pedir, aprovar e organizar o transporte das viagens escolares. Este aviso explica quais dados pessoais o sistema usa, para quê, com quem compartilha, por quanto tempo guarda e como exercer seus direitos, conforme a Lei Geral de Proteção de Dados Pessoais (Lei nº 13.709/2018).</p>
+
+  <h2>1. Quem trata os dados</h2>
+  <p>O Município de Nova Lima, por meio da Secretaria Municipal de Educação (Setor de Transporte/Excursão), é o controlador dos dados tratados no Bora Lá.</p>
+
+  <h2>2. Quais dados e para quê</h2>
+  <table>
+    <tr><th>Dado</th><th>Finalidade</th></tr>
+    <tr><td>Nome e documento (CPF, RG ou certidão) dos passageiros</td><td>Autorização da viagem (ATF) junto à cooperativa e segurança no transporte. O documento só é pedido em viagens para fora de Nova Lima.</td></tr>
+    <tr><td>Lista PCD: nome e documento do estudante, se usa cadeira de rodas, nome e documento do apoio</td><td>Garantir veículo adaptado e acompanhamento. Não pedimos diagnóstico.</td></tr>
+    <tr><td>Nome, e-mail, telefone e perfil de servidores, motoristas e cooperativas</td><td>Acesso ao sistema, escala das viagens e contato operacional.</td></tr>
+    <tr><td>CNH e vencimento dos motoristas</td><td>Conferir a habilitação de quem dirige.</td></tr>
+    <tr><td>Registros de acesso (data, endereço IP, evento)</td><td>Segurança do sistema e prevenção de fraudes.</td></tr>
+  </table>
+  <p>Grande parte dos passageiros são crianças e adolescentes. Os dados deles são usados só no seu melhor interesse: para que a viagem aconteça com autorização e segurança.</p>
+
+  <h2>3. Base legal</h2>
+  <p>Execução de políticas públicas de educação e de transporte escolar pela administração pública (LGPD, arts. 7º, III; 11, II, "b"; e 23), observado o melhor interesse da criança e do adolescente (art. 14). Por isso o uso não depende de consentimento.</p>
+
+  <h2>4. Quem acessa e com quem compartilhamos</h2>
+  <ul>
+    <li><b>Na SEMED:</b> cada perfil vê só o necessário. A escola vê as próprias viagens; a Pedagogia, as viagens em análise; CNH e contatos de motoristas ficam com a administração do sistema e com a cooperativa do motorista; e-mails e telefones de usuários, só com a administração.</li>
+    <li><b>Cooperativas de transporte contratadas:</b> recebem só os passageiros e a lista PCD dos veículos delas, para emitir a ATF e prestar o serviço.</li>
+    <li><b>Fornecedores de tecnologia:</b> Supabase (banco de dados), Google (arquivos enviados) e Brevo (envio de e-mails), que tratam os dados em nome do Município. Esses serviços podem guardar dados fora do Brasil, com as garantias exigidas pela LGPD.</li>
+  </ul>
+  <p>Os e-mails enviados às cooperativas não trazem nomes nem documentos de passageiros: a lista fica dentro do sistema.</p>
+
+  <h2>5. Por quanto tempo guardamos</h2>
+  <ul>
+    <li>Nomes e documentos de passageiros e da lista PCD, e os arquivos de listagem: apagados automaticamente <b id="prazo">6 meses</b> após a data da viagem. A viagem e as contagens continuam no histórico, sem identificar ninguém.</li>
+    <li>Conteúdo dos e-mails registrados no sistema: apagado no mesmo prazo (ficam assunto, data e destinatário).</li>
+    <li>Registros de segurança: 6 meses.</li>
+    <li>Dados de usuários, motoristas e cooperativas: enquanto durar o vínculo com o sistema.</li>
+  </ul>
+
+  <h2>6. Como protegemos</h2>
+  <p>Acesso só com login e por perfil, contas bloqueadas perdem o acesso na hora, conexão criptografada, verificação dos arquivos enviados e registro de tentativas indevidas. Todo usuário do sistema declara ciência destas regras no primeiro acesso.</p>
+
+  <h2>7. Seus direitos</h2>
+  <p>Você pode pedir confirmação de que tratamos seus dados (ou os do estudante pelo qual é responsável), acesso, correção, informação sobre o compartilhamento e exclusão do que não for necessário à finalidade, entre outros direitos do art. 18 da LGPD. Basta escrever ao encarregado abaixo.</p>
+
+  <h2>8. Encarregado de dados</h2>
+  <div class="contato">
+    <b id="encNome">Setor de Transporte/Excursão - SEMED Nova Lima</b><br>
+    E-mail: <a id="encEmail" href="mailto:excursao.semed@pnl.mg.gov.br">excursao.semed@pnl.mg.gov.br</a><span id="encTelWrap" hidden><br>Telefone: <span id="encTel"></span></span>
+  </div>
+
+  <h2>9. Incidentes e mudanças</h2>
+  <p>Se houver incidente de segurança que possa trazer risco aos titulares, o Município comunica a Autoridade Nacional de Proteção de Dados (ANPD) e as pessoas afetadas. Quando este aviso mudar, a nova versão é publicada nesta página e os usuários do sistema dão ciência de novo.</p>
+</div>
+</main>
+<script>
+(function () {
+  var SB_URL = 'https://rjuzhscynuleypaewgak.supabase.co';
+  var KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJqdXpoc2N5bnVsZXlwYWV3Z2FrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg2NTQwNDAsImV4cCI6MjEwNDIzMDA0MH0.enT2gJB4dy2xz_Z91tPY4ysoJ-GEEn2dpo_RHiy5jAs';
+  function prazoTexto(d) {
+    d = Number(d) || 0;
+    if (d <= 0) return 'ao fim do uso';
+    if (d % 365 === 0) return d === 365 ? '1 ano' : (d / 365) + ' anos';
+    if (d % 30 === 0) return d === 30 ? '1 mês' : (d / 30) + ' meses';
+    return d + ' dias';
+  }
+  function txt(id, v) { var el = document.getElementById(id); if (el && v) el.textContent = v; }
+  fetch(SB_URL + '/rest/v1/rpc/aviso_privacidade_publico', {
+    method: 'POST',
+    headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' },
+    body: '{}'
+  }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
+    if (!c) return;
+    txt('versao', c.lgpd_aviso_versao);
+    txt('vigencia', c.lgpd_aviso_vigente_desde);
+    if (c.lgpd_prazo_dias) txt('prazo', prazoTexto(c.lgpd_prazo_dias));
+    txt('encNome', c.lgpd_encarregado_nome);
+    if (c.lgpd_encarregado_email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.lgpd_encarregado_email)) {
+      var a = document.getElementById('encEmail');
+      a.textContent = c.lgpd_encarregado_email;
+      a.href = 'mailto:' + c.lgpd_encarregado_email;
+    }
+    if (c.lgpd_encarregado_telefone) { txt('encTel', c.lgpd_encarregado_telefone); document.getElementById('encTelWrap').hidden = false; }
+  }).catch(function () { /* mantém os textos padrão */ });
+})();
+</script>
+</body>
+</html>

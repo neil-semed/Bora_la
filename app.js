@@ -39,6 +39,7 @@ let motoristaHojeDataExibida = null;
 let motoristaHojeUsaProximaData = false;
 let cooperativas = [];
 let appSettings = { remetente_nome: '', remetente_email: '', escala_emails: '' };
+let appSettingsMapa = {};
 let notificacaoViagensOrigensSelecionadas = new Set();
 let ultimoErroEnvioAutomatico = '';
 let notifications = [];
@@ -154,6 +155,7 @@ const SCREEN_ROLES = {
   veiculos: ['admin'],
   motoristas: ['admin'],
   cooperativas: ['admin'],
+  privacidade: ['admin'],
   usuarios: ['admin'],
   avisos: ['admin'],
   emails: ['admin'],
@@ -751,6 +753,8 @@ function initSupabase() {
     try {
       sb = window.supabase.createClient(url, key);
       console.log('✅ Supabase conectado');
+      const contatoLgpd = document.getElementById('lgpdLoginContato');
+      if (contatoLgpd) sb.rpc('aviso_privacidade_publico').then(({ data }) => { if (data?.lgpd_encarregado_email) contatoLgpd.textContent = data.lgpd_encarregado_email; }, () => {});
     } catch (e) {
       console.warn('⚠️ Erro ao conectar Supabase:', e);
     }
@@ -798,6 +802,7 @@ async function loadUserProfile() {
     currentUser.funcaoUnidade = data.funcao_unidade || null;
     currentUser.podeRegistrarSolicitacao = !!data.pode_registrar_solicitacao;
     currentUser.driverId = data.driver_id || null;
+    currentUser.privacidadeVersao = Number(data.privacidade_ciencia_versao) || 0;
     currentUser.setorPedagogico = data.setor_pedagogico || null;
     currentUser.accessProfileId = data.access_profile_id || null;
     currentUser.cooperativaId = data.cooperativa_id || null;
@@ -935,6 +940,8 @@ async function enterApp() {
   }, 60000);
 
   showScreen(defaultScreenForCurrentUser());
+  aplicarTextosLgpd();
+  verificarCienciaPrivacidade();
   iniciarVerificacaoAtualizacoes();
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('app-carregando')));
 }
@@ -1087,7 +1094,7 @@ async function loadRoleScreenPermissions() {
 // ===== Redesenho: menu agrupado e navegação de Cadastros (Admin e perfil administrativo) =====
 const MENU_GRUPOS = [
   { id: 'operacao', label: 'Operação', depoisDe: 'solicitacao', telas: ['financeiro', 'km', 'agendacombinada'] },
-  { id: 'cadastros', label: 'Cadastros', telas: ['unidades', 'veiculos', 'motoristas', 'cooperativas', 'usuarios', 'perfisacesso', 'validadores'] },
+  { id: 'cadastros', label: 'Cadastros', telas: ['unidades', 'veiculos', 'motoristas', 'cooperativas', 'privacidade', 'usuarios', 'perfisacesso', 'validadores'] },
   { id: 'comunicacao', label: 'Comunicação', telas: ['avisos', 'emails', 'ajuda'] },
   { id: 'markcarro', label: 'MarkCarro', depoisDe: 'relatorios', telas: ['carrosolicitacoes', 'carronova'] },
 ];
@@ -1225,8 +1232,9 @@ async function loadProfiles() {
     profilesById = {};
     allProfiles = data || [];
     if (!['admin', 'operacional', 'agente_externo'].includes(currentUser?.role)) {
-      // Perfis de motorista: só o nome (sem e-mail e telefone) para os demais perfis.
-      const { data: mots, error: errMots } = await sb.rpc('perfis_motoristas_nomes');
+      // LGPD: e-mail e telefone de usuários só para Admin/Co_Admin; os demais recebem só os nomes.
+      let { data: mots, error: errMots } = await sb.rpc('perfis_nomes');
+      if (errMots) ({ data: mots, error: errMots } = await sb.rpc('perfis_motoristas_nomes'));
       if (!errMots && Array.isArray(mots)) {
         const ja = new Set(allProfiles.map((p) => p.id));
         allProfiles = allProfiles.concat(mots.filter((m) => !ja.has(m.id)));
@@ -2684,7 +2692,7 @@ async function notificarGrupo(grupo, excursionId, title, message, alvoId = null)
 async function notifyAdmins(title, message, excursionId = null) {
   if (!sb) return;
   if (await notificarGrupo('admins', excursionId, title, message)) return;
-  const { data } = await sb.from('profiles').select('id').eq('role', 'admin').eq('active', true);
+  const data = await idsDePerfisAtivos('admin');
   // Avisos em paralelo (antes era um por vez, o que atrasava o fim do envio).
   await Promise.all((data || []).map((p) => createNotification(p.id, title, message, excursionId)));
 }
@@ -2862,6 +2870,7 @@ function showScreen(name, el) {
     veiculos: ['Veículos', 'Frota disponível'],
     motoristas: ['Motoristas', 'Cadastro de motoristas e cooperativas'],
     cooperativas: ['Cooperativas', 'E-mail de cada cooperativa e assinatura do setor'],
+    privacidade: ['Privacidade (LGPD)', 'Encarregado, prazos de guarda, exclusões e ciência dos usuários'],
     usuarios: ['Usuários', 'Perfil, unidade e motorista vinculado de cada login'],
     avisos: ['Avisos administrativos', 'Envie comunicados para usuários e perfis do sistema'],
     emails: ['E-mails', 'Registro dos e-mails enviados pelo sistema'],
@@ -2907,6 +2916,7 @@ function showScreen(name, el) {
   if (name === 'veiculos') renderVeiculos();
   if (name === 'motoristas') renderMotoristas();
   if (name === 'cooperativas') { renderCooperativas(); fillSettingsForm(); }
+  if (name === 'privacidade') openPrivacidadeScreen();
   if (name === 'usuarios') openUsuariosScreen();
   if (name === 'avisos') openAvisosScreen();
   if (name === 'emails') openEmailsScreen();
@@ -2945,7 +2955,7 @@ function agendarAjusteListasTravadas() {
 window.addEventListener('resize', ajustarListasTravadas);
 async function notifyPedagogia(title, message, excursionId = null) {
   if (!sb) return;
-  const { data } = await sb.from('profiles').select('id').eq('role', 'pedagogia').eq('active', true);
+  const data = await idsDePerfisAtivos('pedagogia');
   for (const p of (data || [])) await createNotification(p.id, title, message, excursionId);
 }
 
@@ -3029,6 +3039,7 @@ async function loadAppSettings() {
     const { data } = await sb.from('app_settings').select('*');
     const map = {};
     (data || []).forEach((r) => { map[r.key] = r.value; });
+    appSettingsMapa = map;
     appSettings = { remetente_nome: map.remetente_nome || 'Bora Lá - Excursões / Semed Nova Lima', remetente_email: map.remetente_email || '', email_copia_setor: map.email_copia_setor || map.remetente_email || '', drive_upload_url: map.drive_upload_url || '', escala_emails: map.escala_emails || '' };
   }
 }
@@ -8929,12 +8940,9 @@ function buildListagemEmailBody(trip, driverIdsForCoop, grouped, files) {
     const rows = (grouped[did] || []).filter((p) => String(p.nome || '').trim());
     const arquivo = files.filter((f) => f.driver_id === did).at(-1);
     const cab = `Motorista: ${d ? d.name : '-'}${v?.plate ? ' — placa ' + v.plate : ''}${v?.capacity ? ' — ' + v.capacity + ' lugares' : ''}`;
-    // Lista digitada: contagem + relação. Lista enviada como arquivo: apenas o link.
-    if (rows.length) {
-      const listagemTxt = rows.map((p, i) => `  ${i + 1}. ${p.nome}${p.documento ? ' - ' + p.documento : ''}`).join('\n');
-      return `${cab}\nPassageiros neste veículo: ${rows.length}\n────────────────────────────────\n${listagemTxt}`;
-    }
-    if (arquivo) return `${cab}\nListagem de passageiros: ${arquivo.drive_url || arquivo.filename || '-'}`;
+    // LGPD: o e-mail leva só a contagem; nomes e documentos ficam no Bora Lá.
+    if (rows.length) return `${cab}\nPassageiros neste veículo: ${rows.length}\nA listagem com nomes e documentos está no Bora Lá, em Pendências → ATF para emissão (botões PDF e Excel).`;
+    if (arquivo) return `${cab}\nListagem de passageiros enviada em arquivo. A listagem com nomes e documentos está no Bora Lá, em Pendências → ATF para emissão (botões PDF e Excel).`;
     return `${cab}\n  (listagem não encontrada)`;
   }).join('\n\n');
 
@@ -8967,15 +8975,10 @@ function buildListagemEmailHtml(trip, driverIdsForCoop, grouped, files) {
     const rows = (grouped[did] || []).filter((p) => String(p.nome || '').trim());
     const arquivo = files.filter((f) => f.driver_id === did).at(-1);
     const cab = `<p style="margin:0"><strong>Motorista:</strong> ${esc(motorista?.name || '-')} &nbsp; <strong>Placa:</strong> ${esc(veiculo?.plate || '-')}${veiculo?.capacity ? ` &nbsp; ${esc(veiculo.capacity)} lugares` : ''}</p>`;
-    // Lista digitada: contagem + tabela. Lista enviada como arquivo: apenas o link.
-    if (rows.length) {
-      const linhas = rows.map((p, i) => `<tr><td style="${td}">${i + 1}</td><td style="${td}">${esc(p.nome)}</td><td style="${td}">${esc(p.documento || '-')}</td></tr>`).join('');
-      return `<section style="margin:16px 0">${cab}<p style="margin:0"><strong>Passageiros neste veículo:</strong> ${rows.length}</p><table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:13px;margin-top:6px"><thead><tr><th style="${th};width:8%">Nº</th><th style="${th}">Passageiro</th><th style="${th};width:32%">Documento</th></tr></thead><tbody>${linhas}</tbody></table></section>`;
-    }
-    if (arquivo) {
-      const nome = esc(arquivo.filename || 'Abrir listagem');
-      return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0"><strong>Listagem de passageiros:</strong> ${urlSegura(arquivo.drive_url) ? `<a href="${esc(urlSegura(arquivo.drive_url))}">${nome}</a>` : nome}</p></section>`;
-    }
+    // LGPD: o e-mail leva só a contagem; nomes e documentos ficam no Bora Lá.
+    const ondeVer = '<p style="margin:4px 0 0">A listagem com nomes e documentos está no Bora Lá, em Pendências → ATF para emissão (botões PDF e Excel).</p>';
+    if (rows.length) return `<section style="margin:16px 0">${cab}<p style="margin:0"><strong>Passageiros neste veículo:</strong> ${rows.length}</p>${ondeVer}</section>`;
+    if (arquivo) return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0"><strong>Listagem de passageiros:</strong> enviada em arquivo.</p>${ondeVer}</section>`;
     return `<section style="margin:16px 0">${cab}<p style="margin:4px 0 0;color:#64748b">Listagem não encontrada.</p></section>`;
   }).join('');
 
@@ -9133,12 +9136,13 @@ function buildPcdEmailHtml(trip, pcdStudents) {
     ? `${trip.destination}, ${trip.destination_address}${trip.city ? ', ' + trip.city : ''}`
     : `${trip.destination}${trip.city ? ', ' + trip.city : ''}`;
   const dataHora = `${trip.trip_date ? new Date(trip.trip_date + 'T00:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' }) : '-'} — ${horaComH(trip.departure_time)} às ${horaComH(trip.return_time)}`;
-  const td = 'border:1px solid #cbd5e1;padding:6px';
-  const th = 'background:#e5e7eb;border:1px solid #cbd5e1;padding:7px 5px;font-size:11px';
-  const linhas = (pcdStudents || []).length
-    ? pcdStudents.map((p, i) => `<tr><td style="${td};text-align:center">${i + 1}</td><td style="${td}">${esc(p.nome_aluno)}</td><td style="${td}">${esc(p.documento_aluno || '-')}</td><td style="${td};text-align:center">${p.cadeirante ? 'Sim' : 'Não'}</td><td style="${td}">${esc(p.nome_apoio || '-')}</td><td style="${td}">${esc(p.documento_apoio || '-')}</td></tr>`).join('')
-    : `<tr><td colspan="6" style="${td};color:#64748b">Nenhum estudante cadastrado ainda - edite a solicitação antes de enviar.</td></tr>`;
-  return `<p style="margin:0 0 10px">${saudacaoEmailBrasilia()}</p><p style="margin:0 0 10px">Solicitamos o transporte adaptado para o atendimento abaixo:</p><p style="margin:0 0 12px"><strong>Unidade solicitante:</strong> ${esc(requesterName(trip))}<br><strong>Data e horário:</strong> ${esc(dataHora)}<br><strong>Origem:</strong> ${esc(originName(trip))} — ${esc(originAddress(trip) || '-')}<br><strong>Destino:</strong> ${esc(destinoCompleto)}</p><table style="width:100%;border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><thead><tr><th style="${th};width:6%">Nº</th><th style="${th}">ESTUDANTE PCD</th><th style="${th};width:18%">DOCUMENTO</th><th style="${th};width:10%">CADEIRANTE</th><th style="${th}">APOIO</th><th style="${th};width:18%">DOCUMENTO</th></tr></thead><tbody>${linhas}</tbody></table><p style="margin:12px 0 0">Pedimos a confirmação do atendimento e, se disponível, a indicação do veículo e motorista responsáveis.</p><p style="margin:16px 0 0">Atenciosamente,<br>Bora Lá - Excursões / Semed Nova Lima</p>`;
+  // LGPD: o e-mail leva só a contagem; nomes, documentos e apoios ficam no Bora Lá.
+  const qtdPcd = (pcdStudents || []).length;
+  const qtdCadeirante = (pcdStudents || []).filter((p) => p.cadeirante).length;
+  const resumoPcd = qtdPcd
+    ? `<p style="margin:0 0 6px"><strong>Estudantes PCD:</strong> ${qtdPcd}${qtdCadeirante ? ` (${qtdCadeirante} em cadeira de rodas)` : ''}</p><p style="margin:0">Nomes, documentos e apoios estão no Bora Lá, em Pendências → Transporte e listagem PCD (botões PDF e Excel).</p>`
+    : `<p style="margin:0;color:#64748b">Nenhum estudante cadastrado ainda - edite a solicitação antes de enviar.</p>`;
+  return `<p style="margin:0 0 10px">${saudacaoEmailBrasilia()}</p><p style="margin:0 0 10px">Solicitamos o transporte adaptado para o atendimento abaixo:</p><p style="margin:0 0 12px"><strong>Unidade solicitante:</strong> ${esc(requesterName(trip))}<br><strong>Data e horário:</strong> ${esc(dataHora)}<br><strong>Origem:</strong> ${esc(originName(trip))} — ${esc(originAddress(trip) || '-')}<br><strong>Destino:</strong> ${esc(destinoCompleto)}</p>${resumoPcd}<p style="margin:12px 0 0">Pedimos a confirmação do atendimento e, se disponível, a indicação do veículo e motorista responsáveis.</p><p style="margin:16px 0 0">Atenciosamente,<br>Bora Lá - Excursões / Semed Nova Lima</p>`;
 }
 
 function renderCooperativaEmailPreview() {
@@ -9165,12 +9169,10 @@ function buildPcdEmailBody(trip, pcdStudents) {
   const destinoCompleto = trip.destination_address
     ? `${trip.destination}, ${trip.destination_address}${trip.city ? ', ' + trip.city : ''}`
     : `${trip.destination}${trip.city ? ', ' + trip.city : ''}`;
+  // LGPD: o e-mail leva só a contagem; nomes, documentos e apoios ficam no Bora Lá.
+  const qtdCadeirante = (pcdStudents || []).filter((p) => p.cadeirante).length;
   const listagem = (pcdStudents && pcdStudents.length)
-    ? pcdStudents.map((p) => {
-        const aluno = `Estudante: ${p.nome_aluno}${p.documento_aluno ? ' - ' + p.documento_aluno : ''}`;
-        const apoio = p.nome_apoio ? `\n   Apoio: ${p.nome_apoio}${p.documento_apoio ? ' - ' + p.documento_apoio : ''}` : '';
-        return aluno + apoio;
-      }).filter(Boolean).join('\n')
+    ? `Estudantes PCD: ${pcdStudents.length}${qtdCadeirante ? ` (${qtdCadeirante} em cadeira de rodas)` : ''}\nNomes, documentos e apoios estão no Bora Lá, em Pendências → Transporte e listagem PCD (botões PDF e Excel).`
     : '(nenhum aluno cadastrado ainda - edite a solicitação antes de enviar)';
   const assinatura = 'Bora Lá - Excursões / Semed Nova Lima';
   return `${saudacaoEmailBrasilia()}
@@ -10223,6 +10225,7 @@ async function destinatariosPedagogicos(a) {
   if (a?.validator_profile_id) {
     let v = allProfiles.find((p) => p.id === a.validator_profile_id);
     if (!v && sb) { const { data } = await sb.from('profiles').select('id,full_name,email').eq('id', a.validator_profile_id).maybeSingle(); v = data || null; }
+    if (v && !v.email && sb) { const { data: em } = await sb.rpc('email_validador', { p_profile_id: a.validator_profile_id }); if (em) v = { ...v, email: em }; }
     if (v?.email) lista.push({ tipo: 'validador', id: v.id, nome: v.full_name || v.email, email: v.email });
   }
   const vistos = new Set();
@@ -12421,4 +12424,195 @@ if ('serviceWorker' in navigator) {
 }
 if (window.caches && caches.keys) {
   caches.keys().then((keys) => keys.forEach((k) => { if (k !== 'bora-la-motorista-v1') caches.delete(k); }));
+}
+
+// ============ LGPD (aviso de privacidade, ciência, prazos e titulares) ============
+function lgpdConfig() {
+  const m = appSettingsMapa || {};
+  return {
+    nome: m.lgpd_encarregado_nome || 'Setor de Transporte/Excursão - SEMED Nova Lima',
+    email: m.lgpd_encarregado_email || 'excursao.semed@pnl.mg.gov.br',
+    telefone: m.lgpd_encarregado_telefone || '',
+    prazo: m.lgpd_prazo_dias == null || m.lgpd_prazo_dias === '' ? 180 : Number(m.lgpd_prazo_dias),
+    versao: Number(m.lgpd_aviso_versao) || 1,
+    vigencia: m.lgpd_aviso_vigente_desde || '',
+  };
+}
+function lgpdPrazoTexto(dias = lgpdConfig().prazo) {
+  const d = Number(dias) || 0;
+  if (d <= 0) return 'ao fim do uso';
+  if (d % 365 === 0) return d === 365 ? '1 ano' : `${d / 365} anos`;
+  if (d % 30 === 0) return d === 30 ? '1 mês' : `${d / 30} meses`;
+  return `${d} dias`;
+}
+function aplicarTextosLgpd() {
+  const t = lgpdPrazoTexto();
+  document.querySelectorAll('[data-lgpd-prazo]').forEach((el) => { el.textContent = t; });
+}
+async function idsDePerfisAtivos(role) {
+  if (!sb) return [];
+  if (['admin', 'operacional'].includes(currentUser?.role)) {
+    const { data } = await sb.from('profiles').select('id').eq('role', role).eq('active', true);
+    return data || [];
+  }
+  const { data, error } = await sb.rpc('perfis_nomes');
+  if (!error && Array.isArray(data)) return data.filter((p) => p.role === role && p.active !== false);
+  const { data: d2 } = await sb.from('profiles').select('id').eq('role', role).eq('active', true);
+  return d2 || [];
+}
+
+// Ciência no primeiro acesso (e a cada nova versão do aviso). Fora do modo treino e do app do motorista.
+function verificarCienciaPrivacidade() {
+  if (!sb || !currentUser || currentUser.role === 'motorista' || emModoTreino()) return;
+  if ((currentUser.privacidadeVersao || 0) >= lgpdConfig().versao) return;
+  const chk = document.getElementById('cienciaLgpdCheck');
+  if (chk) chk.checked = false;
+  const btn = document.getElementById('btnCienciaLgpd');
+  if (btn) btn.disabled = true;
+  document.getElementById('modalCienciaLgpd')?.classList.remove('hidden');
+}
+async function confirmarCienciaLgpd() {
+  if (!document.getElementById('cienciaLgpdCheck')?.checked) return;
+  const btn = document.getElementById('btnCienciaLgpd');
+  if (btn) btn.disabled = true;
+  const { data, error } = await sb.rpc('registrar_ciencia_privacidade');
+  if (error && !/registrar_ciencia_privacidade|function/i.test(error.message || '')) {
+    if (btn) btn.disabled = false;
+    toast('❌ Não foi possível registrar a ciência: ' + error.message, true);
+    return;
+  }
+  currentUser.privacidadeVersao = Number(data?.versao) || lgpdConfig().versao;
+  document.getElementById('modalCienciaLgpd')?.classList.add('hidden');
+}
+
+// ----- Tela Privacidade (LGPD), só Admin -----
+const lgpdDataHora = (v) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-');
+async function openPrivacidadeScreen() {
+  const c = lgpdConfig();
+  document.getElementById('lgpdEncNome').value = c.nome;
+  document.getElementById('lgpdEncEmail').value = c.email;
+  document.getElementById('lgpdEncTelefone').value = c.telefone;
+  const sel = document.getElementById('lgpdPrazo');
+  sel.value = String(c.prazo);
+  if (sel.value !== String(c.prazo)) { sel.add(new Option(`${c.prazo} dias após a viagem`, String(c.prazo))); sel.value = String(c.prazo); }
+  document.getElementById('lgpdVersao').textContent = c.versao;
+  document.getElementById('lgpdVigencia').textContent = c.vigencia || '-';
+  if (!sb) {
+    document.getElementById('lgpdPrevia').textContent = 'Modo demonstração: as exclusões só rodam com o Supabase.';
+    return;
+  }
+  await Promise.all([carregarPreviaLgpd(), carregarExpurgosLgpd(), carregarCienciaLgpd()]);
+}
+async function carregarPreviaLgpd() {
+  const box = document.getElementById('lgpdPrevia');
+  const { data, error } = await sb.rpc('lgpd_previa');
+  if (error) { box.textContent = 'Rode a migration 061 no Supabase para ativar as exclusões.'; return; }
+  if (data?.desligado) { box.textContent = 'Exclusão automática desligada.'; return; }
+  box.textContent = `Próxima execução: ${data.viagens} viagem(ns) · ${data.passageiros} passageiro(s) · ${data.pcd} PCD · ${data.arquivos} arquivo(s).`
+    + (data.lixeira_pendente ? ` ${data.lixeira_pendente} arquivo(s) aguardando a lixeira do Drive.` : '');
+}
+async function carregarExpurgosLgpd() {
+  const tb = document.getElementById('lgpdExpurgosTable');
+  const { data, error } = await sb.from('lgpd_expurgos').select('*').order('executado_em', { ascending: false }).limit(15);
+  if (error) { tb.innerHTML = '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Sem histórico (migration 061 pendente).</td></tr>'; return; }
+  tb.innerHTML = (data || []).length
+    ? data.map((r) => `<tr><td class="px-2 py-2 whitespace-nowrap">${escapeHtml(lgpdDataHora(r.executado_em))}</td><td class="px-2 py-2">${escapeHtml(`${r.viagens} viagem(ns) · ${r.passageiros} passageiro(s) · ${r.pcd} PCD · ${r.arquivos} arquivo(s) · ${r.emails} e-mail(s) · ${r.eventos} registro(s) de segurança`)}</td><td class="px-2 py-2">${r.origem === 'manual' ? 'Admin' : 'Automática'}</td></tr>`).join('')
+    : '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Nenhuma exclusão ainda.</td></tr>';
+}
+async function carregarCienciaLgpd() {
+  const tb = document.getElementById('lgpdCienciaTable');
+  const resumo = document.getElementById('lgpdCienciaResumo');
+  const { data, error } = await sb.from('profiles').select('full_name,email,role,active,privacidade_ciencia_versao,privacidade_ciencia_em').order('full_name');
+  if (error) { tb.innerHTML = '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Rode a migration 061 no Supabase.</td></tr>'; resumo.textContent = ''; return; }
+  const versao = lgpdConfig().versao;
+  const ativos = (data || []).filter((p) => p.active !== false && p.role !== 'motorista');
+  const ok = ativos.filter((p) => (Number(p.privacidade_ciencia_versao) || 0) >= versao).length;
+  resumo.textContent = `${ok} de ${ativos.length} com ciência da versão ${versao}`;
+  tb.innerHTML = ativos.map((p) => {
+    const dada = (Number(p.privacidade_ciencia_versao) || 0) >= versao;
+    return `<tr><td class="px-2 py-2">${escapeHtml(p.full_name || p.email || '-')}</td><td class="px-2 py-2 text-xs text-slate-500">${escapeHtml(ROLE_LABELS[p.role] || p.role || '-')}</td><td class="px-2 py-2 text-xs ${dada ? 'text-emerald-700' : 'text-amber-700'}">${dada ? escapeHtml(lgpdDataHora(p.privacidade_ciencia_em)) : 'Pendente'}</td></tr>`;
+  }).join('') || '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Nenhum usuário.</td></tr>';
+}
+async function salvarConfigLgpd() {
+  const nome = document.getElementById('lgpdEncNome').value.trim();
+  const email = document.getElementById('lgpdEncEmail').value.trim();
+  const telefone = document.getElementById('lgpdEncTelefone').value.trim();
+  const prazo = String(parseInt(document.getElementById('lgpdPrazo').value, 10) || 0);
+  if (!nome || !EMAIL_VALIDO_LGPD.test(email)) { toast('⚠️ Informe o nome e um e-mail válido do encarregado.', true); return; }
+  const linhas = [
+    { key: 'lgpd_encarregado_nome', value: nome },
+    { key: 'lgpd_encarregado_email', value: email },
+    { key: 'lgpd_encarregado_telefone', value: telefone },
+    { key: 'lgpd_prazo_dias', value: prazo },
+  ];
+  if (sb) {
+    const { error } = await sb.from('app_settings').upsert(linhas);
+    if (error) { toast('❌ Erro ao salvar: ' + error.message, true); return; }
+  }
+  linhas.forEach((l) => { appSettingsMapa[l.key] = l.value; });
+  aplicarTextosLgpd();
+  toast('✅ Privacidade salva.');
+  if (sb) carregarPreviaLgpd();
+}
+const EMAIL_VALIDO_LGPD = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function publicarNovaVersaoAviso() {
+  if (!sb) return;
+  if (!window.confirm('Publicar uma nova versão do Aviso de Privacidade? Todos os usuários terão de dar ciência de novo no próximo acesso.')) return;
+  const { data, error } = await sb.rpc('publicar_nova_versao_aviso');
+  if (error) { toast('❌ ' + error.message, true); return; }
+  appSettingsMapa.lgpd_aviso_versao = String(data);
+  appSettingsMapa.lgpd_aviso_vigente_desde = new Date().toLocaleDateString('pt-BR');
+  currentUser.privacidadeVersao = 0;
+  openPrivacidadeScreen();
+  toast(`✅ Versão ${data} publicada.`);
+}
+async function executarExpurgoLgpd() {
+  if (!sb) return;
+  if (!window.confirm(`Apagar agora os nomes e documentos das viagens com mais de ${lgpdPrazoTexto()}? Não dá para desfazer.`)) return;
+  const { data, error } = await sb.rpc('lgpd_expurgar', { p_origem: 'manual' });
+  if (error) { toast('❌ ' + error.message, true); return; }
+  toast(data?.desligado ? 'ℹ️ Exclusão automática está desligada.' : `✅ ${data.viagens} viagem(ns), ${data.passageiros} passageiro(s) e ${data.pcd} PCD tratados.`);
+  await Promise.all([carregarPreviaLgpd(), carregarExpurgosLgpd()]);
+}
+async function copiarChaveDriveLgpd() {
+  if (!sb) return;
+  const { data, error } = await sb.rpc('lgpd_chave_drive');
+  if (error || !data) { toast('❌ Chave indisponível. Rode a migration 061.', true); return; }
+  try { await navigator.clipboard.writeText(data); toast('📋 Chave copiada. Cole em LGPD_CHAVE no Apps Script.'); }
+  catch (err) { window.prompt('Copie a chave:', data); }
+}
+
+// Dados de um titular (pedido de acesso/correção).
+let lgpdTitularLinhas = [];
+async function buscarTitularLgpd() {
+  const box = document.getElementById('lgpdTitularResultado');
+  const termo = document.getElementById('lgpdTitularBusca').value.replace(/[,()*%\\"']/g, ' ').trim();
+  if (termo.length < 3) { box.innerHTML = '<p class="text-xs text-amber-700">Digite ao menos 3 letras ou números.</p>'; return; }
+  if (!sb) { box.innerHTML = '<p class="text-xs text-slate-500">Disponível só com o Supabase.</p>'; return; }
+  box.innerHTML = '<p class="text-xs text-slate-500">Buscando…</p>';
+  const like = `"%${termo}%"`;
+  const [pass, pcd] = await Promise.all([
+    sb.from('excursion_passengers').select('nome,tipo_documento,documento,excursions(trip_date,destination)').or(`nome.ilike.${like},documento.ilike.${like}`).limit(200),
+    sb.from('excursion_pcd_students').select('nome_aluno,documento_aluno,cadeirante,nome_apoio,documento_apoio,excursions(trip_date,destination)').or(`nome_aluno.ilike.${like},documento_aluno.ilike.${like},nome_apoio.ilike.${like},documento_apoio.ilike.${like}`).limit(200),
+  ]);
+  if (pass.error || pcd.error) { box.innerHTML = `<p class="text-xs text-red-700">${escapeHtml((pass.error || pcd.error).message)}</p>`; return; }
+  const dataV = (e) => (e?.trip_date ? new Date(e.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-');
+  lgpdTitularLinhas = [
+    ...(pass.data || []).map((p) => ({ Lista: 'Passageiros', Nome: p.nome, Documento: p.documento || '', Tipo: p.tipo_documento || '', Apoio: '', 'Cadeira de rodas': '', Viagem: dataV(p.excursions), Destino: p.excursions?.destination || '' })),
+    ...(pcd.data || []).map((p) => ({ Lista: 'PCD', Nome: p.nome_aluno, Documento: p.documento_aluno || '', Tipo: '', Apoio: [p.nome_apoio, p.documento_apoio].filter(Boolean).join(' - '), 'Cadeira de rodas': p.cadeirante ? 'Sim' : 'Não', Viagem: dataV(p.excursions), Destino: p.excursions?.destination || '' })),
+  ];
+  if (!lgpdTitularLinhas.length) { box.innerHTML = '<p class="text-xs text-slate-500">Nada encontrado nas listagens guardadas.</p>'; return; }
+  box.innerHTML = `<div class="max-h-64 overflow-y-auto rounded-lg border"><table class="w-full text-left text-xs"><thead class="sticky top-0 bg-slate-50"><tr><th class="px-2 py-1.5">Lista</th><th class="px-2 py-1.5">Nome</th><th class="px-2 py-1.5">Documento</th><th class="px-2 py-1.5">Viagem</th></tr></thead><tbody class="divide-y">${lgpdTitularLinhas.map((l) => `<tr><td class="px-2 py-1.5">${escapeHtml(l.Lista)}</td><td class="px-2 py-1.5">${escapeHtml(l.Nome)}</td><td class="px-2 py-1.5">${escapeHtml(l.Documento || '-')}</td><td class="px-2 py-1.5">${escapeHtml(`${l.Viagem} · ${l.Destino}`)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="mt-2 flex items-center justify-between text-xs text-slate-500"><span>${lgpdTitularLinhas.length} registro(s)</span><button type="button" onclick="exportarTitularLgpd()" class="px-3 py-1.5 border rounded-lg font-semibold text-slate-700">Exportar CSV</button></div>`;
+}
+function exportarTitularLgpd() {
+  if (!lgpdTitularLinhas.length) return;
+  const cols = Object.keys(lgpdTitularLinhas[0]);
+  const cel = (v) => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+  const csv = '\ufeff' + [cols.map(cel).join(';'), ...lgpdTitularLinhas.map((l) => cols.map((c) => cel(l[c])).join(';'))].join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `bora-la-dados-titular-${Date.now()}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

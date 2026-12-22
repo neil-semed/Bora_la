@@ -18,9 +18,11 @@
 <div id="loading" class="text-sm text-slate-500">Carregando...</div>
 <div id="app" class="hidden">
 <div id="info" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm mb-6"></div>
+<div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 mb-4 text-sm text-emerald-900"><b>Proteção de dados:</b> os nomes e documentos informados aqui servem só para a autorização desta viagem e para a segurança no transporte. Ficam visíveis apenas para a SEMED e para a cooperativa da viagem, e são apagados <span id="lgpdPrazo">6 meses</span> após a data da viagem. <a href="privacidade.html" target="_blank" rel="noopener" class="underline">Aviso de Privacidade</a>.</div>
 <div id="alert" class="hidden rounded-lg p-3 mb-4 text-sm"></div>
 <div id="vehicleBlocks" class="space-y-6"></div>
-<div class="flex flex-col sm:flex-row gap-2 mt-5">
+<label class="flex items-start gap-2 mt-5 text-sm text-slate-700"><input id="lgpdDeclaro" type="checkbox" class="mt-0.5 h-4 w-4 accent-emerald-600"><span>Declaro que os responsáveis pelos estudantes foram informados do uso destes dados para a viagem.</span></label>
+<div class="flex flex-col sm:flex-row gap-2 mt-3">
 <button id="save" class="px-5 py-3 rounded-lg bg-emerald-600 text-white font-semibold">Enviar cadastro</button>
 </div>
 <p class="text-xs text-slate-500 mt-4">Você não precisa preencher toda a capacidade dos veículos. A quantidade de passageiros não pode ultrapassar a capacidade dos veículos atribuídos. Para viagens fora de Nova Lima, nome completo, tipo e número do documento são obrigatórios.</p>
@@ -56,12 +58,14 @@ async function init(){
  document.getElementById('info').innerHTML=`<div><b>Origem:</b> ${esc(trip.origin_name||'-')}<br><span class="text-slate-500">${esc(trip.origin_city||'')}</span></div><div><b>Destino:</b> ${esc(trip.destination||'-')}<br><span class="text-slate-500">${esc(trip.city||'')}</span></div><div><b>Data:</b> ${new Date(trip.trip_date+'T00:00').toLocaleDateString('pt-BR')}</div><div><b>Capacidade:</b> ${(trip.vehicles||[]).reduce((s,v)=>s+(v.capacity||0),0)} lugares · não é obrigatório preencher tudo</div>`;
  const r=await sb.rpc('get_passenger_portal_rows',{p_token:token});rows=(r.data||[]).map(x=>({nome:x.nome||'',tipo_documento:x.tipo_documento||'cpf',documento:x.documento||'',driver_id:x.driver_id}));
  if(!rows.length && (trip.vehicles||[]).length) rows.push({driver_id:trip.vehicles[0].driver_id,nome:'',tipo_documento:'cpf',documento:''});
+ sb.rpc('aviso_privacidade_publico').then(({data:c})=>{const d=Number(c?.lgpd_prazo_dias);if(d>0)document.getElementById('lgpdPrazo').textContent=d%365===0?(d===365?'1 ano':d/365+' anos'):d%30===0?(d===30?'1 mês':d/30+' meses'):d+' dias';}).catch(()=>{});
  if(trip.access_status==='enviado'){msg('Este cadastro já foi enviado e está bloqueado para edição.',false);document.getElementById('save').disabled=true;}
  render();
 }
 document.getElementById('save').onclick=async()=>{
  const clean=rows.filter(p=>p.nome.trim());
  if(!clean.length){msg('Informe pelo menos um passageiro.');return;}
+ if(!document.getElementById('lgpdDeclaro').checked){msg('Marque a declaração de que os responsáveis foram informados.');return;}
  const capacity=(trip.vehicles||[]).reduce((s,v)=>s+(v.capacity||0),0);
  if(clean.length>capacity){msg(`A quantidade informada (${clean.length}) ultrapassa a capacidade total dos veículos (${capacity}).`);return;}
  if(clean.some(p=>!p.driver_id||!p.documento.trim()||!['cpf','rg','certidao_nascimento'].includes(p.tipo_documento))){msg('Preencha nome completo, tipo, número do documento e veículo para todos os passageiros.');return;}
