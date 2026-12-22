@@ -156,6 +156,7 @@ const SCREEN_ROLES = {
   motoristas: ['admin'],
   cooperativas: ['admin'],
   privacidade: ['admin'],
+  meusdados: ['escola', 'pedagogia', 'financeiro', 'agente_externo'],
   usuarios: ['admin'],
   avisos: ['admin'],
   emails: ['admin'],
@@ -803,6 +804,7 @@ async function loadUserProfile() {
     currentUser.podeRegistrarSolicitacao = !!data.pode_registrar_solicitacao;
     currentUser.driverId = data.driver_id || null;
     currentUser.privacidadeVersao = Number(data.privacidade_ciencia_versao) || 0;
+    currentUser.privacidadeEm = data.privacidade_ciencia_em || null;
     currentUser.setorPedagogico = data.setor_pedagogico || null;
     currentUser.accessProfileId = data.access_profile_id || null;
     currentUser.cooperativaId = data.cooperativa_id || null;
@@ -941,6 +943,7 @@ async function enterApp() {
 
   showScreen(defaultScreenForCurrentUser());
   aplicarTextosLgpd();
+  document.getElementById('menuMeusDados')?.classList.toggle('hidden', !canViewScreen('meusdados'));
   verificarCienciaPrivacidade();
   iniciarVerificacaoAtualizacoes();
   requestAnimationFrame(() => requestAnimationFrame(() => document.body.classList.remove('app-carregando')));
@@ -2870,6 +2873,7 @@ function showScreen(name, el) {
     veiculos: ['Veículos', 'Frota disponível'],
     motoristas: ['Motoristas', 'Cadastro de motoristas e cooperativas'],
     cooperativas: ['Cooperativas', 'E-mail de cada cooperativa e assinatura do setor'],
+    meusdados: ['Meus dados', 'Seu cadastro, sua ciência do aviso e seus pedidos sobre dados pessoais'],
     privacidade: ['Privacidade (LGPD)', 'Encarregado, prazos de guarda, exclusões e ciência dos usuários'],
     usuarios: ['Usuários', 'Perfil, unidade e motorista vinculado de cada login'],
     avisos: ['Avisos administrativos', 'Envie comunicados para usuários e perfis do sistema'],
@@ -2917,6 +2921,7 @@ function showScreen(name, el) {
   if (name === 'motoristas') renderMotoristas();
   if (name === 'cooperativas') { renderCooperativas(); fillSettingsForm(); }
   if (name === 'privacidade') openPrivacidadeScreen();
+  if (name === 'meusdados') openMeusDadosScreen();
   if (name === 'usuarios') openUsuariosScreen();
   if (name === 'avisos') openAvisosScreen();
   if (name === 'emails') openEmailsScreen();
@@ -11935,11 +11940,13 @@ const AJUDA_VIDEOS = {
     { arquivo: 'E9_corrigir_listagem_enviada.mp4', titulo: 'Corrigir a listagem já enviada', duracao: '0:41' },
     { arquivo: 'E5_cancelar_viagem.mp4', titulo: 'Cancelar uma viagem', duracao: '0:33' },
     { arquivo: 'E6_pedir_transporte_pcd.mp4', titulo: 'Pedir transporte PCD', duracao: '1:06' },
+    { arquivo: 'G1_meus_dados.mp4', titulo: 'Meus dados (LGPD)', duracao: '1:03' },
   ],
   pedagogia: [
     { arquivo: 'P1_encontrar_abrir_proposta.mp4', titulo: 'Encontrar e abrir a proposta', duracao: '0:33' },
     { arquivo: 'P2_dar_parecer.mp4', titulo: 'Dar o parecer', duracao: '0:44' },
     { arquivo: 'P3_encaminhar_outro_setor.mp4', titulo: 'Encaminhar para outro setor', duracao: '0:31' },
+    { arquivo: 'G1_meus_dados.mp4', titulo: 'Meus dados (LGPD)', duracao: '1:03' },
   ],
   cooperativa: [
     { arquivo: 'C1_listagem_emitir_atf.mp4', titulo: 'Emitir a ATF', duracao: '0:46' },
@@ -11952,6 +11959,7 @@ const AJUDA_VIDEOS = {
     { arquivo: 'C8_pedidos_passados.mp4', titulo: 'Pedidos de viagens passadas', duracao: '0:29' },
     { arquivo: 'C9_tela_solicitacoes.mp4', titulo: 'Tela Solicitações', duracao: '0:41' },
     { arquivo: 'C10_encontrar_viagem.mp4', titulo: 'Encontrar uma viagem', duracao: '0:27' },
+    { arquivo: 'G1_meus_dados.mp4', titulo: 'Meus dados (LGPD)', duracao: '1:03' },
   ],
 };
 // Pergunta do FAQ padrão → vídeo (o Admin pode trocar ou remover o link no editor do FAQ).
@@ -12482,6 +12490,7 @@ async function confirmarCienciaLgpd() {
     return;
   }
   currentUser.privacidadeVersao = Number(data?.versao) || lgpdConfig().versao;
+  currentUser.privacidadeEm = data?.em || new Date().toISOString();
   document.getElementById('modalCienciaLgpd')?.classList.add('hidden');
 }
 
@@ -12499,9 +12508,10 @@ async function openPrivacidadeScreen() {
   document.getElementById('lgpdVigencia').textContent = c.vigencia || '-';
   if (!sb) {
     document.getElementById('lgpdPrevia').textContent = 'Modo demonstração: as exclusões só rodam com o Supabase.';
+    carregarPedidosLgpd();
     return;
   }
-  await Promise.all([carregarPreviaLgpd(), carregarExpurgosLgpd(), carregarCienciaLgpd()]);
+  await Promise.all([carregarPreviaLgpd(), carregarExpurgosLgpd(), carregarCienciaLgpd(), carregarPedidosLgpd()]);
 }
 async function carregarPreviaLgpd() {
   const box = document.getElementById('lgpdPrevia');
@@ -12615,4 +12625,218 @@ function exportarTitularLgpd() {
   a.href = url; a.download = `bora-la-dados-titular-${Date.now()}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ----- Menu do usuário (nome no topo) -----
+function alternarMenuUsuario(ev) {
+  ev?.stopPropagation();
+  const m = document.getElementById('menuUsuario');
+  if (!m) return;
+  const abrir = m.classList.contains('hidden');
+  m.classList.toggle('hidden', !abrir);
+  document.getElementById('btnMenuUsuario')?.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+}
+function fecharMenuUsuario() {
+  document.getElementById('menuUsuario')?.classList.add('hidden');
+  document.getElementById('btnMenuUsuario')?.setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('click', (ev) => { if (!ev.target.closest?.('#menuUsuario, #btnMenuUsuario')) fecharMenuUsuario(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') fecharMenuUsuario(); });
+
+// ----- Meus dados (direitos do titular) -----
+let lgpdPedidosDemo = [];
+let meusPedidosLgpd = [];
+let tipoPedidoLgpd = 'outro';
+const LGPD_STATUS = {
+  aberto: ['Aberto', 'bg-amber-100 text-amber-800'],
+  em_analise: ['Em análise', 'bg-indigo-100 text-indigo-800'],
+  concluido: ['Concluído', 'bg-emerald-100 text-emerald-800'],
+  recusado: ['Recusado', 'bg-red-100 text-red-800'],
+};
+function rotuloPedidoLgpd(p) {
+  if (p.tipo === 'correcao') return `Corrigir ${String(p.assunto || 'dado').toLowerCase()}`;
+  if (p.tipo === 'exclusao') return 'Excluir ou anonimizar a conta';
+  return p.assunto || 'Outro pedido';
+}
+function prazoPedidoLgpd(p) {
+  const dias = 15 - Math.floor((Date.now() - new Date(p.criado_em).getTime()) / 86400000);
+  return dias < 0 ? 'Vencido' : dias === 0 ? 'Hoje' : `${dias} dia(s)`;
+}
+function meuPerfilLgpd() {
+  const p = profilesById[currentUser?.id] || {};
+  const nome = p.full_name || currentUser?.user_metadata?.full_name || currentUser?.full_name || (currentUser?.email || '').split('@')[0];
+  let vinculo = '';
+  if (currentUser?.schoolId) vinculo = schoolName(currentUser.schoolId);
+  else if (currentUser?.cooperativaId) vinculo = cooperativaById(currentUser.cooperativaId)?.name || '';
+  const versao = sb ? (currentUser?.privacidadeVersao || 0) : 1;
+  const em = sb ? currentUser?.privacidadeEm : new Date().toISOString();
+  return {
+    Nome: nome || '-',
+    'E-mail': p.email || currentUser?.email || '-',
+    Telefone: p.phone || '-',
+    Perfil: [ROLE_LABELS[currentUser?.role] || currentUser?.role, vinculo].filter((x) => x && x !== '—').join(' · ') || '-',
+    'Ciência do aviso': versao && em ? `${new Date(em).toLocaleDateString('pt-BR')}, versão ${versao}` : 'Pendente',
+  };
+}
+async function openMeusDadosScreen() {
+  const dados = meuPerfilLgpd();
+  document.getElementById('mdCampos').innerHTML = Object.entries(dados)
+    .map(([k, v]) => `<div class="flex justify-between gap-4 py-2.5"><span class="text-slate-500">${escapeHtml(k)}</span><span class="text-right font-medium text-slate-800">${escapeHtml(v)}</span></div>`).join('');
+  await carregarMeusPedidosLgpd();
+}
+async function carregarMeusPedidosLgpd() {
+  const tb = document.getElementById('mdPedidosTable');
+  if (sb) {
+    const { data, error } = await sb.from('lgpd_pedidos').select('*').eq('user_id', currentUser.id).order('criado_em', { ascending: false });
+    if (error) { tb.innerHTML = '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Indisponível (migration 062 pendente).</td></tr>'; meusPedidosLgpd = []; return; }
+    meusPedidosLgpd = data || [];
+  } else {
+    meusPedidosLgpd = lgpdPedidosDemo.filter((p) => p.user_id === currentUser?.id);
+  }
+  tb.innerHTML = meusPedidosLgpd.length ? meusPedidosLgpd.map((p) => {
+    const [rot, cor] = LGPD_STATUS[p.status] || LGPD_STATUS.aberto;
+    const extra = p.resposta
+      ? `<div class="mt-1 text-xs text-slate-500 whitespace-normal">"${escapeHtml(p.resposta)}" — Admin</div>`
+      : (['aberto', 'em_analise'].includes(p.status) ? `<div class="mt-1 text-xs text-slate-500 whitespace-normal">Resposta em até 15 dias</div>` : '');
+    return `<tr><td class="px-2 py-2 whitespace-nowrap align-top">${escapeHtml(new Date(p.criado_em).toLocaleDateString('pt-BR'))}</td><td class="px-2 py-2 align-top">${escapeHtml(rotuloPedidoLgpd(p))}</td><td class="px-2 py-2 align-top whitespace-normal min-w-[160px]"><span class="inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${cor}">${rot}</span>${extra}</td></tr>`;
+  }).join('') : '<tr><td colspan="3" class="px-2 py-3 text-xs text-slate-400">Você ainda não fez pedidos.</td></tr>';
+}
+function abrirPedidoLgpd(tipo) {
+  tipoPedidoLgpd = tipo;
+  const titulos = { correcao: 'Corrigir um dado', outro: 'Outro pedido sobre meus dados', exclusao: 'Excluir ou anonimizar minha conta' };
+  document.getElementById('pedidoLgpdTitulo').textContent = titulos[tipo];
+  document.getElementById('pedidoLgpdCorrecao').classList.toggle('hidden', tipo !== 'correcao');
+  document.getElementById('pedidoLgpdOutro').classList.toggle('hidden', tipo !== 'outro');
+  document.getElementById('pedidoLgpdExclusao').classList.toggle('hidden', tipo !== 'exclusao');
+  document.getElementById('pedidoLgpdDescRotulo').textContent = tipo === 'outro' ? 'Descreva o pedido' : tipo === 'exclusao' ? 'Motivo (opcional)' : 'Observação (opcional)';
+  ['pedidoLgpdValor', 'pedidoLgpdDescricao', 'pedidoLgpdConfirma'].forEach((id) => { document.getElementById(id).value = ''; });
+  const btn = document.getElementById('btnEnviarPedidoLgpd');
+  btn.className = `px-4 py-2 rounded-lg text-white text-sm font-semibold ${tipo === 'exclusao' ? 'bg-red-600' : 'bg-emerald-600'}`;
+  btn.textContent = tipo === 'exclusao' ? 'Enviar pedido de exclusão' : 'Enviar pedido';
+  btn.disabled = false;
+  document.getElementById('modalPedidoLgpd').classList.remove('hidden');
+}
+function fecharPedidoLgpd() { document.getElementById('modalPedidoLgpd').classList.add('hidden'); }
+async function enviarPedidoLgpd() {
+  const tipo = tipoPedidoLgpd;
+  const descricao = document.getElementById('pedidoLgpdDescricao').value.trim();
+  let assunto = null; let valor = null;
+  if (tipo === 'correcao') {
+    assunto = document.getElementById('pedidoLgpdCampo').value;
+    valor = document.getElementById('pedidoLgpdValor').value.trim();
+    if (!valor) { toast('⚠️ Informe o valor correto.', true); return; }
+  } else if (tipo === 'outro') {
+    assunto = document.getElementById('pedidoLgpdTipoOutro').value;
+    if (!descricao) { toast('⚠️ Descreva o pedido.', true); return; }
+  } else if (document.getElementById('pedidoLgpdConfirma').value.trim().toUpperCase() !== 'EXCLUIR') {
+    toast('⚠️ Digite EXCLUIR para confirmar.', true); return;
+  }
+  const btn = document.getElementById('btnEnviarPedidoLgpd');
+  btn.disabled = true;
+  if (sb) {
+    const { error } = await sb.rpc('criar_pedido_lgpd', { p_tipo: tipo, p_assunto: assunto, p_valor: valor, p_descricao: descricao || null });
+    if (error) { btn.disabled = false; toast('❌ ' + error.message, true); return; }
+  } else {
+    if (tipo === 'exclusao' && lgpdPedidosDemo.some((p) => p.user_id === currentUser?.id && p.tipo === 'exclusao' && ['aberto', 'em_analise'].includes(p.status))) {
+      btn.disabled = false; toast('❌ Já existe um pedido de exclusão em aberto.', true); return;
+    }
+    lgpdPedidosDemo.unshift({ id: 'demo-' + Date.now(), criado_em: new Date().toISOString(), user_id: currentUser?.id, tipo, assunto, valor, descricao, status: 'aberto', resposta: null });
+  }
+  fecharPedidoLgpd();
+  toast('✅ Pedido enviado ao Admin. A resposta chega em até 15 dias.');
+  await carregarMeusPedidosLgpd();
+}
+async function baixarMeusDados() {
+  if (typeof XLSX === 'undefined') { toast('⚠️ Planilha indisponível no momento.', true); return; }
+  const dados = meuPerfilLgpd();
+  const viagens = (agenda || []).filter((a) => a.created_by ? a.created_by === currentUser?.id : (!sb && currentUser?.role === 'escola' && a.school_id === currentUser?.schoolId))
+    .map((a) => ({ Data: a.trip_date ? new Date(a.trip_date + 'T00:00').toLocaleDateString('pt-BR') : '-', Destino: a.destination || '-', Cidade: a.city || '-', Situação: (typeof SITUACAO_LABELS !== 'undefined' && SITUACAO_LABELS[a.situacao]) || a.situacao || a.status || '-' }));
+  let emails = [];
+  if (sb) {
+    const { data } = await sb.rpc('meus_emails_enviados');
+    emails = (data || []).map((e) => ({ Data: new Date(e.criado_em).toLocaleString('pt-BR'), Assunto: e.assunto, Situação: e.status }));
+  }
+  const pedidos = meusPedidosLgpd.map((p) => ({ Data: new Date(p.criado_em).toLocaleDateString('pt-BR'), Pedido: rotuloPedidoLgpd(p), 'Valor informado': p.valor || '', Situação: (LGPD_STATUS[p.status] || [p.status])[0], Resposta: p.resposta || '' }));
+  const wb = XLSX.utils.book_new();
+  const aba = (linhas, vazio) => XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ Informação: vazio }]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(Object.entries(dados).map(([Campo, Valor]) => ({ Campo, Valor }))), 'Cadastro');
+  XLSX.utils.book_append_sheet(wb, aba(viagens, 'Nenhuma viagem pedida por você.'), 'Viagens que pedi');
+  XLSX.utils.book_append_sheet(wb, aba(emails, 'Nenhum e-mail enviado por você pelo sistema.'), 'E-mails que enviei');
+  XLSX.utils.book_append_sheet(wb, aba(pedidos, 'Nenhum pedido sobre dados.'), 'Meus pedidos');
+  XLSX.writeFile(wb, `bora-la-meus-dados-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+// ----- Pedidos dos titulares (Admin, tela Privacidade) -----
+let pedidosLgpdAdmin = [];
+let pedidoLgpdEmResposta = null;
+function nomePerfilLgpd(id) {
+  const p = (allProfiles || []).find((x) => x.id === id) || profilesById[id];
+  return p ? `${p.full_name || p.email || 'Usuário'} (${ROLE_LABELS[p.role] || p.role || '-'})` : 'Usuário';
+}
+async function carregarPedidosLgpd() {
+  const tb = document.getElementById('lgpdPedidosTable');
+  const resumo = document.getElementById('lgpdPedidosResumo');
+  if (!tb) return;
+  if (sb) {
+    const { data, error } = await sb.from('lgpd_pedidos').select('*').order('criado_em', { ascending: false }).limit(200);
+    if (error) { tb.innerHTML = '<tr><td colspan="6" class="px-2 py-3 text-xs text-slate-400">Rode a migration 062 no Supabase.</td></tr>'; resumo.textContent = ''; return; }
+    pedidosLgpdAdmin = data || [];
+  } else {
+    pedidosLgpdAdmin = lgpdPedidosDemo.slice();
+  }
+  const abertos = pedidosLgpdAdmin.filter((p) => ['aberto', 'em_analise'].includes(p.status));
+  resumo.textContent = `${abertos.length} em aberto`;
+  tb.innerHTML = pedidosLgpdAdmin.length ? pedidosLgpdAdmin.map((p) => {
+    const [rot, cor] = LGPD_STATUS[p.status] || LGPD_STATUS.aberto;
+    const aberto = ['aberto', 'em_analise'].includes(p.status);
+    const prazo = aberto ? prazoPedidoLgpd(p) : '-';
+    return `<tr><td class="px-2 py-2 whitespace-nowrap">${escapeHtml(new Date(p.criado_em).toLocaleDateString('pt-BR'))}</td><td class="px-2 py-2">${escapeHtml(nomePerfilLgpd(p.user_id))}</td><td class="px-2 py-2">${escapeHtml(rotuloPedidoLgpd(p))}${p.valor ? `<div class="text-xs text-slate-500">${escapeHtml(p.valor)}</div>` : ''}</td><td class="px-2 py-2 ${prazo === 'Vencido' ? 'font-semibold text-red-700' : ''}">${escapeHtml(prazo)}</td><td class="px-2 py-2"><span class="inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${cor}">${rot}</span></td><td class="px-2 py-2 text-right">${aberto ? `<button type="button" onclick="abrirRespostaLgpd('${escapeHtml(p.id)}')" class="px-3 py-1.5 border rounded-lg text-xs font-semibold">Responder</button>` : ''}</td></tr>`;
+  }).join('') : '<tr><td colspan="6" class="px-2 py-3 text-xs text-slate-400">Nenhum pedido recebido.</td></tr>';
+}
+function abrirRespostaLgpd(id) {
+  const p = pedidosLgpdAdmin.find((x) => x.id === id);
+  if (!p) return;
+  pedidoLgpdEmResposta = p;
+  document.getElementById('respostaLgpdResumo').innerHTML = `<strong>${escapeHtml(nomePerfilLgpd(p.user_id))}</strong><br>${escapeHtml(rotuloPedidoLgpd(p))}${p.valor ? ` → ${escapeHtml(p.valor)}` : ''}${p.descricao ? `<div class="mt-1 text-xs text-slate-500">${escapeHtml(p.descricao)}</div>` : ''}`;
+  document.getElementById('respostaLgpdStatus').value = 'concluido';
+  document.getElementById('respostaLgpdTexto').value = p.resposta || '';
+  const anon = document.getElementById('respostaLgpdAnonWrap');
+  anon.classList.toggle('hidden', p.tipo !== 'exclusao');
+  anon.classList.toggle('flex', p.tipo === 'exclusao');
+  document.getElementById('respostaLgpdAnon').checked = false;
+  document.getElementById('btnRespostaLgpd').disabled = false;
+  document.getElementById('modalRespostaLgpd').classList.remove('hidden');
+}
+async function salvarRespostaLgpd() {
+  const p = pedidoLgpdEmResposta;
+  if (!p) return;
+  const status = document.getElementById('respostaLgpdStatus').value;
+  const resposta = document.getElementById('respostaLgpdTexto').value.trim();
+  const anonimizar = p.tipo === 'exclusao' && document.getElementById('respostaLgpdAnon').checked;
+  if (status !== 'em_analise' && !resposta) { toast('⚠️ Escreva a resposta para o usuário.', true); return; }
+  if (anonimizar && !window.confirm('Anonimizar e bloquear esta conta agora? Não dá para desfazer.')) return;
+  const btn = document.getElementById('btnRespostaLgpd');
+  btn.disabled = true;
+  const perfil = (allProfiles || []).find((x) => x.id === p.user_id) || profilesById[p.user_id];
+  const email = perfil?.email || '';
+  if (sb) {
+    if (anonimizar) {
+      const { error } = await sb.rpc('anonimizar_conta_lgpd', { p_pedido: p.id });
+      if (error) { btn.disabled = false; toast('❌ ' + error.message, true); return; }
+    }
+    const { error } = await sb.rpc('responder_pedido_lgpd', { p_id: p.id, p_status: anonimizar ? 'concluido' : status, p_resposta: resposta || null });
+    if (error) { btn.disabled = false; toast('❌ ' + error.message, true); return; }
+    if (email && resposta) {
+      const titulo = 'Resposta ao seu pedido sobre dados pessoais';
+      const texto = `${saudacaoEmailBrasilia()}\n\nPedido: ${rotuloPedidoLgpd(p)}\n\n${resposta}\n\nVocê também pode ver a resposta no Bora Lá, em Meus dados.\n\nBora Lá - Excursões / Semed Nova Lima`;
+      const html = emailPadraoHtml(titulo, `<p style="margin:0 0 8px"><strong>Pedido:</strong> ${escapeHtml(rotuloPedidoLgpd(p))}</p><p style="margin:0 0 12px;white-space:pre-wrap">${escapeHtml(resposta)}</p><p style="margin:0;font-size:12px;color:#475569">Você também pode ver a resposta no Bora Lá, em Meus dados.</p>`);
+      await tentarEnviarEmailAutomatico(email, `Bora Lá - ${titulo}`, texto, '', html);
+    }
+    if (anonimizar) await loadAllProfiles().catch(() => {});
+  } else {
+    Object.assign(p, { status: anonimizar ? 'concluido' : status, resposta: resposta || p.resposta, respondido_em: new Date().toISOString() });
+  }
+  document.getElementById('modalRespostaLgpd').classList.add('hidden');
+  toast('✅ Resposta registrada. O usuário foi avisado.');
+  await carregarPedidosLgpd();
 }
