@@ -240,3 +240,56 @@ function doPost(e) {
     return json_({ ok: false, error: msg });
   }
 }
+
+// ---------------------------------------------------------------------------------
+// LGPD: lixeira automática das listagens vencidas (migration 061).
+// O banco separa, toda noite, os arquivos de listagem de viagens que passaram do prazo
+// de guarda. Esta rotina busca essa fila e põe os arquivos na lixeira do Drive (só os
+// que estão na pasta do Bora Lá). A lixeira do Drive esvazia sozinha em 30 dias.
+//
+// COMO LIGAR (uma vez):
+//   1. No Bora Lá: Configurações > Privacidade (LGPD) > "Copiar chave do Drive".
+//   2. Aqui: Configurações do projeto (engrenagem) > Propriedades do script >
+//      adicionar a propriedade LGPD_CHAVE com o valor copiado > Salvar.
+//   3. Selecione a função instalarLixeiraLgpd no menu acima e clique em Executar
+//      (autorize se pedir). Ela cria o gatilho diário das 4h.
+function instalarLixeiraLgpd() {
+  ScriptApp.getProjectTriggers()
+    .filter((t) => t.getHandlerFunction() === 'lixeiraLgpdDiaria')
+    .forEach((t) => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('lixeiraLgpdDiaria').timeBased().everyDays(1).atHour(4).create();
+  lixeiraLgpdDiaria();
+}
+
+function rpcLgpd_(funcao, corpo) {
+  const anon = config_('SUPABASE_ANON_KEY');
+  const resp = UrlFetchApp.fetch(config_('SUPABASE_URL').replace(/\/$/, '') + '/rest/v1/rpc/' + funcao, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { apikey: anon, Authorization: 'Bearer ' + anon },
+    payload: JSON.stringify(corpo),
+    muteHttpExceptions: true,
+  });
+  if (resp.getResponseCode() < 200 || resp.getResponseCode() >= 300) {
+    throw new Error('LGPD: falha em ' + funcao + ' (' + resp.getResponseCode() + ')');
+  }
+  return JSON.parse(resp.getContentText() || 'null');
+}
+
+function lixeiraLgpdDiaria() {
+  const chave = PropertiesService.getScriptProperties().getProperty('LGPD_CHAVE');
+  if (!chave) throw new Error('Configure a propriedade LGPD_CHAVE (veja as instruções acima).');
+  const ids = rpcLgpd_('lgpd_drive_pendentes', { p_chave: chave }) || [];
+  const feitos = [];
+  ids.forEach((id) => {
+    try {
+      const arq = DriveApp.getFileById(String(id));
+      const naPasta = arq.getParents().hasNext() && arq.getParents().next().getId() === FOLDER_ID;
+      if (naPasta) arq.setTrashed(true);
+      feitos.push(String(id)); // fora da pasta: não mexe, mas sai da fila
+    } catch (err) {
+      feitos.push(String(id)); // já não existe
+    }
+  });
+  if (feitos.length) rpcLgpd_('lgpd_drive_confirmar', { p_chave: chave, p_ids: feitos });
+}
